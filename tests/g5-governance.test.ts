@@ -77,8 +77,10 @@ test('B6-1 nudge 正文（不含范围表）≤300 B', () => {
   } as never
   const text = buildNudgeText(decision, false, session, wholeSurfaceRangeView(session))
   const body = text.split('Surface:')[0]!.trim()
-  assert.ok(Buffer.byteLength(body, 'utf8') <= 300, `正文=${Buffer.byteLength(body, 'utf8')}B ≤ 300B`)
-  assert.match(body, /efficiency nudge/i, '仍保留「该压缩了」的框')
+  // v0.2.29：imperative 文案比旧 advisory 效率框长（含 NOT optional / 延迟后果），
+  // 上限从 300B 放宽到 500B，仍远小于旧的 6KB 哲学+规则复读。
+  assert.ok(Buffer.byteLength(body, 'utf8') <= 500, `正文=${Buffer.byteLength(body, 'utf8')}B ≤ 500B`)
+  assert.match(body, /COMPRESSION REQUIRED/, '仍保留「该压缩了」的 imperative 框')
 })
 
 test('B6-2 哲学段与规则段移出 nudge、仍留在系统提示里（移出≠删除）', () => {
@@ -97,7 +99,7 @@ test('B6-2 哲学段与规则段移出 nudge、仍留在系统提示里（移出
     contextBreakdown: { system: 1000, tool: 2000, summaries: 0, code: 0, text: 3000 },
   } as never
   const text = buildNudgeText(decision, false, session, wholeSurfaceRangeView(session))
-  assert.match(text, /efficiency nudge/i, 'nudge 仍带效率框')
+  assert.match(text, /COMPRESSION REQUIRED/, 'nudge 仍带 imperative 压缩框')
   assert.ok(text.includes('Context breakdown:'), 'nudge 仍带上下文分解行')
   assert.equal(text.includes('Compression Philosophy:'), false, '哲学段已从 nudge 摘除')
   assert.equal(text.includes('HOW TO COMPRESS'), false, '压缩规则已从 nudge 摘除')
@@ -110,7 +112,7 @@ test('B6-4 模板路径（宿主覆盖任一 nudge 槽）同样摘指引段（�
   const body = text.split('Surface:')[0]!.trim()
   assert.equal(text.includes('Compression Philosophy:'), false, '模板路径也不含哲学段')
   assert.equal(text.includes('HOW TO COMPRESS'), false, '模板路径也不含规则段')
-  assert.ok(Buffer.byteLength(body, 'utf8') <= 300, `模板路径正文=${Buffer.byteLength(body, 'utf8')}B ≤ 300B`)
+  assert.ok(Buffer.byteLength(body, 'utf8') <= 500, `模板路径正文=${Buffer.byteLength(body, 'utf8')}B ≤ 500B（v0.2.29 imperative 文案放宽）`)
   assert.ok(text.includes('自定义尾注'), '宿主自定义槽位仍生效')
 })
 

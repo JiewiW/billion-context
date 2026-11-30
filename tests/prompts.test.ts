@@ -100,83 +100,69 @@ test('M4/prompts 1: default system prompt contains key sections in correct order
   assert.ok(!rendered.includes('Nothing forces you'), 'no "Nothing forces you" language')
 })
 
-test('M4/prompts 2: default normal nudge — efficiency note + tip, guidance moved OUT (B6)', () => {
+test('M4/prompts 2: default normal nudge — imperative frame + tip, guidance moved OUT (B6, v0.2.29)', () => {
   const session = buildTextSession(4)
   const text = buildNudgeText(fakeDecision(7, false), false, session, wholeSurfaceRangeView(session))
-  // Frame: kernel EFFICIENCY_NOTE verbatim (no "Context usage is at X%" statement)
-  assert.ok(text.startsWith('This is an efficiency nudge to compress early and keep context lean — not an overflow warning.'), 'frame starts with efficiency note')
-  assert.ok(!text.includes('Context usage is at'), 'no "Context usage is at" usage statement in the nudge')
+  // Frame: v0.2.29 imperative 文案（{pct} 代入 contextUsage）——不再自称 advisory
+  assert.ok(text.startsWith('COMPRESSION REQUIRED — context usage is at 7%. Compress consumed ranges NOW'), 'frame starts with imperative compression-required note')
+  assert.ok(!text.includes('not an overflow warning'), 'no advisory "not an overflow warning" language')
   // B6（2026-09-08 方案 §4 B6）：哲学段与压缩规则段移出 nudge（已住系统提示/工具描述），
   // 每拍复读同一份 6 KB 文本=重复计费。nudge 只留「该压缩了 + 压缩哪些」。
   assert.ok(!text.includes('Compression Philosophy:'), '哲学段不在 nudge（B6）')
   assert.ok(!text.includes('HOW TO COMPRESS'), '压缩规则段不在 nudge（B6）')
   assert.ok(!text.includes('KEEP VERBATIM'), 'KEEP VERBATIM 不在 nudge（B6）')
-  // No "suggestion, not a requirement"
-  assert.ok(!text.includes('suggestion, not a requirement'), 'no "suggestion, not a requirement"')
-  // Tip at end (kernel 0.0.101 copy: the batch fold is ONE call, array OR plain-string form)
-  assert.ok(text.endsWith('💡 If you compress, fold the ranges you keep in ONE call — pass multiple content entries (`content: [{...}, {...}]`) or ONE plain string holding every range, each block starting with its \'mNNNNN–mNNNNN topic\' header line (most robust through lossy gateways). Ranges the task still needs can wait — they reappear in later nudges.'), 'tip at end')
+  // Tip at end (v0.2.29 统一模板路径：批量提示走 config.prompts.nudge.tip)
+  assert.ok(text.endsWith('💡 Compress all ranges in one call (pass multiple content entries: `content: [{...}, {...}]`).'), 'tip at end')
 })
 
-test('M4/prompts 2b: default nudge renders through the kernel renderNudgeText path (seq table replaces ref table)', () => {
-  // With a compressible range present, the DEFAULT nudge must come from the
-  // kernel's renderNudgeText (EFFICIENCY_NOTE / breakdown / HOW_TO_COMPRESS_RULES /
-  // tip verbatim) with ONLY the ref-ID rangesStr replaced by our seq table.
+test('M4/prompts 2b: default nudge renders through the template path (seq table, v0.2.29)', () => {
+  // v0.2.29：默认与覆盖统一走模板路径；frame 用 imperative 文案，
+  // seq 范围表、分解、tip、数组契约说明均由模板路径产出。
   const session = buildTextSession(12)
   const text = buildNudgeText(fakeDecision(50, false), false, session, wholeSurfaceRangeView(session))
-  // Kernel frame + tip verbatim；B6 起哲学/规则段被摘掉（改住系统提示）
-  assert.ok(text.startsWith('This is an efficiency nudge to compress early and keep context lean — not an overflow warning.'), 'kernel EFFICIENCY_NOTE frame')
+  assert.ok(text.startsWith('COMPRESSION REQUIRED — context usage is at 50%.'), 'imperative frame')
   assert.ok(!text.includes('HOW TO COMPRESS'), 'B6：规则段不在 nudge')
-  assert.ok(text.endsWith('💡 If you compress, fold the ranges you keep in ONE call — pass multiple content entries (`content: [{...}, {...}]`) or ONE plain string holding every range, each block starting with its \'mNNNNN–mNNNNN topic\' header line (most robust through lossy gateways). Ranges the task still needs can wait — they reappear in later nudges.'), 'kernel batch tip at end')
-  // Ref-ID rangesStr replaced by the surface-seq table. The title KEEPS the
-  // kernel header format ("N, oldest first") with the seq dialect appended —
-  // the kernel mN range rows are what must be gone.
+  assert.ok(text.endsWith('💡 Compress all ranges in one call (pass multiple content entries: `content: [{...}, {...}]`).'), 'default tip at end')
   assert.ok(!text.includes('m00150'), 'kernel ref range sample gone')
   assert.ok(text.includes('exact surface seqs — usable as-is'), 'seq-dialect title injected')
   assert.ok(text.includes('seq 1..7'), 'surface-seq range table injected')
   assert.ok(text.includes('Surface: 12 nodes, seqs 1..12'), 'surface summary present')
-  // No usage statement; the only mNNNNN tokens are inside kernel's own
-  // HOW_TO_COMPRESS_RULES example text (m00420 key anchors), not a leak.
-  assert.ok(!text.includes('Context usage is at'), 'no usage statement')
 })
 
-test('M4/prompts 2c: nudge states the array-only content form before the tip (0.0.101 tip advertises a plain string)', () => {
-  // The kernel's 0.0.101 batch tip offers BOTH the array form and a plain
-  // string. Our `compress` schema takes the array form only, so the engine
-  // appends one line saying so. Pinned against REAL rendered output (literal
-  // substrings, not the constant we inject), on BOTH prompt paths, and the
-  // kernel tip must stay the closing line.
+test('M4/prompts 2c: nudge states the array-only content form before the tip (v0.2.29 template path)', () => {
+  // The engine's `compress` schema takes only the array form, so the template
+  // path emits CONTENT_FORM_NOTE immediately before the batch-compress tip.
+  // Pinned against REAL rendered output on both the default and overridden tip.
   const session = buildTextSession(12)
-  const kernelPath = buildNudgeText(fakeDecision(50, false), false, session, wholeSurfaceRangeView(session))
-  assert.ok(kernelPath.includes('this tool takes the array form only'), 'kernel path carries the array-form note')
-  assert.ok(kernelPath.includes('compress({ content: [{ startSeq, endSeq, summary }] })'), 'the note spells out the accepted shape')
+  const defaultPath = buildNudgeText(fakeDecision(50, false), false, session, wholeSurfaceRangeView(session))
+  assert.ok(defaultPath.includes('this tool takes the array form only'), 'default path carries the array-form note')
+  assert.ok(defaultPath.includes('compress({ content: [{ startSeq, endSeq, summary }] })'), 'the note spells out the accepted shape')
   assert.ok(
-    kernelPath.indexOf('this tool takes the array form only') < kernelPath.indexOf('💡 If you compress'),
+    defaultPath.indexOf('this tool takes the array form only') < defaultPath.indexOf('💡 Compress all ranges'),
     'the note sits before the tip',
   )
-  assert.ok(kernelPath.endsWith('later nudges.'), 'the kernel tip still closes the nudge')
+  assert.ok(defaultPath.endsWith('💡 Compress all ranges in one call (pass multiple content entries: `content: [{...}, {...}]`).'), 'the tip still closes the nudge')
 
-  const templatePath = buildNudgeText(
+  const customTip = buildNudgeText(
     fakeDecision(50, false), false, session, wholeSurfaceRangeView(session),
     resolvePrompts({ nudge: { tip: '自定义尾注' } }),
   )
-  assert.ok(templatePath.includes('this tool takes the array form only'), 'template path carries the note too')
-  assert.ok(templatePath.endsWith('自定义尾注'), 'host tip still closes the nudge')
+  assert.ok(customTip.includes('this tool takes the array form only'), 'overridden tip still carries the note')
+  assert.ok(customTip.endsWith('自定义尾注'), 'host tip still closes the nudge')
 })
 
-test('M4/prompts 3: default emergency nudge — ⚠️ frame + HOW_TO_COMPRESS_RULES + seq example', () => {
+test('M4/prompts 3: default emergency nudge — ⚠️ imperative frame + seq example (v0.2.29)', () => {
   const session = buildTextSession(4)
   const text = buildNudgeText(fakeDecision(96, true), true, session, wholeSurfaceRangeView(session))
-  // Frame: emergency style（B6 起哲学/规则段摘出，只留动作指令）
-  assert.ok(text.startsWith('⚠️ Context limit reached — compress now. Prioritize consumed tool outputs.'), 'emergency frame starts with compress now')
+  // Frame: v0.2.29 imperative emergency 文案（{pct} 代入 96）
+  assert.ok(text.startsWith('⚠️ CRITICAL CONTEXT PRESSURE — usage is at 96%. STOP what you are doing'), 'emergency frame starts with critical pressure')
   assert.ok(!text.includes('Compression Philosophy:'), 'B6：哲学段不在 emergency nudge')
-  // No "choice and timing are yours"
   assert.ok(!text.includes('choice and timing are yours'), 'no "choice and timing are yours"')
   assert.ok(!text.includes('HOW TO COMPRESS'), 'B6：规则段不在 emergency nudge')
   assert.ok(!text.includes('KEEP VERBATIM'), 'B6：KEEP VERBATIM 不在 emergency nudge')
-  // Ref-ID example replaced with the seq example (kernel emergency has no 💡 tip)
+  // Ref-ID example replaced with the seq example
   assert.ok(!text.includes('startId'), 'no ref-ID startId in the emergency example')
   assert.ok(text.includes('compress({ content: [{ startSeq, endSeq, summary }] })'), 'seq example replaces the ref-ID example')
-  assert.ok(!text.includes('💡 Compress all ranges'), 'kernel emergency nudge has no batch tip (kernel parity)')
 })
 
 test('M4/prompts 4: range table snapshot (with ranges) and zero-range early return', () => {
@@ -365,8 +351,8 @@ test('M4/prompts 10: empty guidance removes the line cleanly (frame + newline + 
       tip: '',
     },
   })
-  // B6：默认 frame 不再内嵌哲学段（哲学住系统提示）
-  const frame = 'Efficiency nudge: compress consumed ranges early to keep context lean — not an overflow warning. A stronger alert appears only if the context is actually full.'
+  // v0.2.29：默认 frame 为 imperative 文案（fakeDecision(7) → pct=7）
+  const frame = 'COMPRESSION REQUIRED — context usage is at 7%. Compress consumed ranges NOW, in this step, before doing anything else. This is NOT optional and NOT merely advisory: deferring compression is what causes a forced native compaction that silently loses information. If no range is consumed enough to compress, state that explicitly in your next message.'
   const text = buildNudgeText(fakeDecision(7, false), false, session, wholeSurfaceRangeView(session), prompts)
   assert.equal(text, `${frame}\n${rangeTable(session, wholeSurfaceRangeView(session))}`)
   assert.ok(!text.includes('HOW TO COMPRESS'))

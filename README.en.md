@@ -7,7 +7,7 @@
 > Previously published versions remain installable, but are unsupported.
 
 > **⚠️ Beta notice — not for production use**
-> This project (**v0.2.28**) is a work-in-progress beta. The [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) itself is also in **public beta**. **Do not use either in engineering / production environments** — expect breaking changes and rough edges.
+> This project (**v0.2.29**) is a work-in-progress beta. The [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) itself is also in **public beta**. **Do not use either in engineering / production environments** — expect breaking changes and rough edges.
 
 <p align="center">
 <strong>Built with gratitude on top of these projects</strong> — please give them a ⭐:
@@ -139,7 +139,7 @@ Two audiences: ① Path B (plain npm install) users, who must write a compositio
         modelContextLimit: 128000   # optional; omit to auto-detect the model's real window (fallback 128000)
 ```
 
-**(Optional) Custom prompt copy — `config.prompts`.** Every model-visible prompt (normal/emergency nudge opener, context breakdown, growth line, batch tip, tier line, range table, the ACP system-prompt section, the four tool descriptions) defaults to **acp-kernel's own `renderNudgeText`** — the efficiency note, context breakdown, compression rules, and batch tip all come from the kernel verbatim; only the range table is swapped for the surface-seq version (the kernel uses mNNNNN refs, and DSH has no `<acp>` tags; the seq range table likewise carries a `[tool X% | text Y%]` composition share and oldest-first ordering, matching the kernel's display semantics). Overriding any nudge slot switches to template rendering. Templates support named placeholders (e.g. `{pct}` and `{philosophy}` for nudges, `{surface}` for the range table) and are **validated at construction**: a misspelled placeholder fails engine startup (fail-fast) instead of leaking a literal `{pct}` into the model context:
+**(Optional) Custom prompt copy — `config.prompts`.** Every model-visible prompt (normal/emergency nudge opener, context breakdown, growth line, batch tip, tier line, range table, the ACP system-prompt section, the four tool descriptions) is rendered from templates **since v0.2.29** (defaults and `config.prompts` overrides now share one path; the old acp-kernel `renderNudgeText` default path has been retired). The range table is the surface-seq version (the kernel uses mNNNNN refs, and DSH has no `<acp>` tags; the seq range table carries a `[tool X% | text Y%]` composition share and oldest-first ordering). **v0.2.29 default copy is imperative**: normal is `COMPRESSION REQUIRED — context usage is at {pct}%. Compress consumed ranges NOW …`, emergency is `⚠️ CRITICAL CONTEXT PRESSURE …` — the old "efficiency nudge / not an overflow warning" soft copy was systematically ignored by models until the host's forced native compaction silently lost information. Override `config.prompts.nudge.normal/emergency` to restore the advisory tone. Templates support named placeholders (e.g. `{pct}` and `{philosophy}` for nudges, `{surface}` for the range table) and are **validated at construction**: a misspelled placeholder fails engine startup (fail-fast) instead of leaking a literal `{pct}` into the model context:
 
 ```yaml
       config:

@@ -399,14 +399,11 @@ export function buildNudgeText(
   prompts: ResolvedPrompts = DEFAULT_RESOLVED,
   mediaPriceOf?: MediaPriceOf,
 ): string {
-  // A host override of any nudge slot → template rendering (config.prompts
-  // keeps its v0.1.9 contract: custom copy wins). Only the pristine default
-  // reference reaches the kernel path.
-  if (prompts.nudge !== DEFAULT_RESOLVED.nudge) {
-    return renderNudgeFromTemplates(nudge, emergency, session, kernelView, prompts, mediaPriceOf)
-  }
-  const rendered = renderNudgeText(nudge)
-  return adaptKernelNudgeToSeq(rendered.text, nudge, session, kernelView, prompts, mediaPriceOf)
+  // v0.2.29：默认与覆盖统一走模板路径。默认文案从 advisory 改为 imperative
+  // 后，kernel 的 EFFICIENCY_NOTE / EMERGENCY_HEADER 已不符合本仓默认口径；
+  // 模板路径同样携带 seq 范围表、tier 行、数组契约说明与 tip，功能等价。
+  // config.prompts 覆盖仍是同路径，custom copy wins 契约不变。
+  return renderNudgeFromTemplates(nudge, emergency, session, kernelView, prompts, mediaPriceOf)
 }
 
 /**

@@ -188,12 +188,13 @@ export function renderSystemPrompt(prompts: ResolvedPrompts): string {
  */
 export const DEFAULT_PROMPTS: ResolvedPrompts = {
   nudge: {
-    // 与 kernel nudge-text.ts EFFICIENCY_NOTE 逐字对齐——不含 "Context usage is at X%"
-    // 陈述(usage 只通过 breakdown 传达);{pct} 仍可用作自定义占位符。
-    // B6（2026-09-08）：正文 ≤300 B——philosophy 段移出 nudge（已住系统提示与工具描述），
+    // v0.2.29：默认文案从 advisory（"efficiency nudge / not an overflow warning"）
+    // 改为 imperative。理由：软文案被模型系统性忽视，上下文积累到触发宿主原生
+    // 强制压缩，反而静默丢失信息。{pct} 占位符仍可用作自定义。
+    // B6（2026-09-08）：philosophy 段仍移出 nudge（已住系统提示与工具描述），
     // 每拍复读同一份 6 KB 文本=重复计费。
-    normal: 'Efficiency nudge: compress consumed ranges early to keep context lean — not an overflow warning. A stronger alert appears only if the context is actually full.',
-    emergency: '⚠️ Context limit reached — compress now. Prioritize consumed tool outputs.',
+    normal: 'COMPRESSION REQUIRED — context usage is at {pct}%. Compress consumed ranges NOW, in this step, before doing anything else. This is NOT optional and NOT merely advisory: deferring compression is what causes a forced native compaction that silently loses information. If no range is consumed enough to compress, state that explicitly in your next message.',
+    emergency: '⚠️ CRITICAL CONTEXT PRESSURE — usage is at {pct}%. STOP what you are doing and compress consumed ranges IMMEDIATELY. This is the last safe window before the native forced compaction; further delay will lose information. Do not start new work until compression is done.',
     guidance: HOW_TO_COMPRESS_RULES,
     tier: 'Tier {tier}: {count} tier-{prevTier} block(s) distillable ({tokens} tokens) — distill them by compressing their checkpoint seq(s) [seqs {seqs}] as one range: compress({ content: [{ startSeq: {firstSeq}, endSeq: {lastSeq}, summary }] }).',
     breakdown: 'Context breakdown: {system}K system | {tool}K tool | {summaries}K summaries | {code}K code | {text}K text',

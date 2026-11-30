@@ -12,7 +12,7 @@ const countsOf = (events) => {
 const nudgeIndices = (requests) => {
   const list = []
   requests.forEach((request, i) => {
-  if (JSON.stringify(request.body).includes('efficiency nudge to compress early') || JSON.stringify(request.body).includes('Context limit reached')) list.push(i + 1)
+  if (JSON.stringify(request.body).includes('COMPRESSION REQUIRED') || JSON.stringify(request.body).includes('CRITICAL CONTEXT PRESSURE')) list.push(i + 1)
   })
   return list
 }
