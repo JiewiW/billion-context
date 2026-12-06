@@ -2,12 +2,12 @@
 
 [English](./README.en.md) | [中文](./README.md)
 
-> **🛑 This project is no longer maintained**
-> No further updates, bug fixes, or new features. For the same capability, use **[ranxianglei/billion-context](https://github.com/ranxianglei/billion-context)** — the unified upstream version, which natively supports the DeepSeek Harness (one implementation covers pi / OpenCode / Claude Code and 20+ other hosts).
-> Previously published versions remain installable, but are unsupported.
+> **📌 Scope: a DSH / ACP-tailored fork**
+> This repository is forked from **[ranxianglei/billion-context](https://github.com/ranxianglei/billion-context)** (MIT). It follows upstream while adding DSH / ACP-specific tuning: quote-fidelity gating, user-verbatim preservation, and T1/T2/T3 layered compression. Upstream is the **unified official version**, natively supporting the DeepSeek Harness (one implementation covers pi / OpenCode / Claude Code and 20+ other hosts); for general use, prefer upstream.
+> This fork publishes its own v0.2.x line — it neither replaces nor affects upstream.
 
 > **⚠️ Beta notice — not for production use**
-> This project (**v0.2.29**) is a work-in-progress beta. The [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) itself is also in **public beta**. **Do not use either in engineering / production environments** — expect breaking changes and rough edges.
+> This project (**v0.2.30**) is a work-in-progress beta. The [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) itself is also in **public beta**. **Do not use either in engineering / production environments** — expect breaking changes and rough edges.
 
 <p align="center">
 <strong>Built with gratitude on top of these projects</strong> — please give them a ⭐:

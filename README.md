@@ -2,12 +2,12 @@
 
 [中文](./README.md) | [English](./README.en.md)
 
-> **🛑 本项目已停止维护**
-> 不再更新、不再修复问题，也不再受理新功能请求。同类需求请改用 **[ranxianglei/billion-context](https://github.com/ranxianglei/billion-context)**——它已经是官方统一版，原生支持 DeepSeek Harness（同一套实现同时覆盖 pi / OpenCode / Claude Code 等二十多个宿主）。
-> 已发布的历史版本仍可安装使用，但不再提供支持。
+> **📌 定位：DSH / ACP 场景定制分支**
+> 本仓库 fork 自 **[ranxianglei/billion-context](https://github.com/ranxianglei/billion-context)**（MIT 许可），在跟随上游的同时，针对 DSH / ACP 场景做上下文保真（引用保真门、用户原文保留）与 T1/T2/T3 分层压缩调优。上游是**官方统一版**，原生支持 DeepSeek Harness（同一套实现覆盖 pi / OpenCode / Claude Code 等二十多个宿主）；需要通用能力请优先使用上游版本。
+> 本分支以独立的 v0.2.x 版本线发布，不替代也不影响上游。
 
 > **⚠️ 测试版声明——请勿用于生产环境**
-> 本项目（**v0.2.29**）仍处于开发中的测试版。[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 本身也处于**公开测试版**阶段。**请勿将两者用于工程化 / 生产环境**——预期会有破坏性变更与粗糙之处。
+> 本项目（**v0.2.30**）仍处于开发中的测试版。[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 本身也处于**公开测试版**阶段。**请勿将两者用于工程化 / 生产环境**——预期会有破坏性变更与粗糙之处。
 
 <p align="center">
 <strong>衷心感谢以下项目——请给它们一个 ⭐：</strong>
