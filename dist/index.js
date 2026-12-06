@@ -8710,7 +8710,7 @@ function rangeTable(session, kernelView, prompts = DEFAULT_RESOLVED, mediaPriceO
     kernelView,
     mediaPriceOf === void 0 ? {} : { mediaPriceOf }
   ).slice(0, 6);
-  if (ranges.length === 0) return "";
+  if (ranges.length === 0) return "\nNo compressible ranges to recommend on the current surface; no ranges are offered this time.";
   const lines = ranges.map(
     (range) => renderTemplate(prompts.rangeTable.line, {
       start: range.start,
