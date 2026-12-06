@@ -183,8 +183,10 @@ export function rangeTable(
     kernelView,
     mediaPriceOf === undefined ? {} : { mediaPriceOf },
   ).slice(0, 6)
-  // 零范围:整块省略(保留现状的提前返回与 nudge 尾部 '\n')。
-  if (ranges.length === 0) return ''
+  // 零范围:给出中性陈述(2026-12-06)。旧行为是整块省略 return '',
+  // 结果 nudge 只剩 "Compress with:" 没有范围上下文,模型无从判断是否有料可压。
+  // 这里只陈述事实、不引导行为(用户选定"中性陈述"语气)。
+  if (ranges.length === 0) return '\nNo compressible ranges to recommend on the current surface; no ranges are offered this time.'
   const lines = ranges.map((range) =>
     renderTemplate(prompts.rangeTable.line, {
       start: range.start,

@@ -165,9 +165,12 @@ test('M4/prompts 3: default emergency nudge — ⚠️ imperative frame + seq ex
   assert.ok(text.includes('compress({ content: [{ startSeq, endSeq, summary }] })'), 'seq example replaces the ref-ID example')
 })
 
-test('M4/prompts 4: range table snapshot (with ranges) and zero-range early return', () => {
+test('M4/prompts 4: range table snapshot (with ranges) and zero-range neutral note', () => {
   const empty = buildTextSession(4)
-  assert.equal(rangeTable(empty, wholeSurfaceRangeView(empty)), '')
+  assert.equal(
+    rangeTable(empty, wholeSurfaceRangeView(empty)),
+    '\nNo compressible ranges to recommend on the current surface; no ranges are offered this time.',
+  )
   const paged = buildTextSession(12)
   assert.equal(
     rangeTable(paged, wholeSurfaceRangeView(paged)),
