@@ -298,11 +298,6 @@ function configListText(surface: SettingsCommandSurface | undefined): string {
     lines.push(`  ${key.padEnd(27)} ${formatSettingsValue(key, snapshot[key]).padEnd(12)} ${source}`)
   }
   lines.push('', '  changes apply to running sessions immediately (no restart)')
-  // Unit footnote: the knob reads as a bare number everywhere else, and the
-  // operator cannot tell "12" from "12 tokens" or "12 turns" without it.
-  lines.push(
-    '  userVerbatimKeep counts role=user message rows (one per user input): 0 = every user input stays verbatim, N = the last N',
-  )
   lines.push('  coreOverrides (composition layer) merge LAST and beat these values on same-name keys')
   lines.push('  /acp-prune config reset <key> returns the key to the composition row / engine default')
   return lines.join('\n')

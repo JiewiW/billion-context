@@ -264,9 +264,14 @@ export function resolveSurfaceRange(
   end: number,
 ): ResolvedSurfaceRange {
   const nodes = session.surface.nodes
-  if (start > end) {
-    throw new Error(`billion-context: reversed range ${start}..${end}`)
-  }
+  // Positional check only — NEVER a numeric `start > end` one. A checkpoint's
+  // seq is assigned when its block LANDS, so after a few compressions the
+  // surface is locally non-monotonic and a legitimately ordered span can carry
+  // `start > end` numerically (measured on a real session: b1 sits at seq 795 /
+  // position 17 while b2 sits at seq 799 / position 16, so the reachable span is
+  // 799→795). The released session writer validates the same way
+  // (`surface replace: start seq … is after end seq …` is an INDEX comparison),
+  // so a numeric gate here would reject spans the writer would happily accept.
   let requestedStartIdx = nodes.indexOf(start as SurfaceSeq)
   let requestedEndIdx = nodes.indexOf(end as SurfaceSeq)
   let recovered = false
@@ -300,11 +305,9 @@ export function resolveSurfaceRange(
   if (requestedStartIdx > requestedEndIdx) {
     throw new Error(`billion-context: reversed range ${start}..${end}`)
   }
-  // Belt-and-braces: the surface can be locally out of order after surface
-  // replacements, so index order alone does not guarantee value order.
-  if (start > end) {
-    throw new Error(`billion-context: reversed range ${start}..${end}`)
-  }
+  // NO numeric `start > end` gate here: see the note at the top of this function
+  // — the surface is locally non-monotonic, and the released writer only checks
+  // positions.
   // A boundary must be BOTH tool-pairing-balanced AND anchorable: the cut must
   // map onto kernel refs that name the shadowed span (bare-`${seq}` id, a
   // multi-call node's `${seq}#${callId}` sub-ids, or the empty-result fallback
@@ -334,7 +337,11 @@ export function resolveSurfaceRange(
   while (endIdx >= startIdx && !cleanAfter(endIdx)) {
     endIdx -= 1
   }
-  if (startIdx <= endIdx && nodes[startIdx]! <= nodes[endIdx]!) {
+  // Position order alone decides (no numeric `nodes[startIdx] <= nodes[endIdx]`
+  // companion — see the note at the top of this function: a checkpoint's seq can
+  // be newer than the position it takes, so a correctly ordered span may carry
+  // descending seq values).
+  if (startIdx <= endIdx) {
     return recovered
       ? { start: nodes[startIdx]!, end: nodes[endIdx]!, recovered: true }
       : { start: nodes[startIdx]!, end: nodes[endIdx]! }
@@ -396,7 +403,11 @@ export function isExactSurfaceSpan(
   end: number,
   declared: readonly number[],
 ): boolean {
-  if (start > end || declared.length === 0) return false
+  // NO numeric `start > end` gate: on a locally non-monotonic surface a
+  // legitimately ordered span can carry descending seq values (see the note in
+  // resolveSurfaceRange). Order is decided by INDEX, then verified by comparing
+  // the actual slice against `declared` below.
+  if (declared.length === 0) return false
   const nodes = session.surface.nodes
   const startIdx = nodes.indexOf(start as SurfaceSeq)
   const endIdx = nodes.indexOf(end as SurfaceSeq)
@@ -540,7 +551,14 @@ export function runCompactionTransaction(
   // compaction/start and compaction/summary and then leave a dangling start
   // (poisoning every later compress call) plus an orphan summary in the ledger.
   // Validating the edges up front keeps a bad range a clean, zero-write no-op.
-  if (input.start > input.end) {
+  // The gate is POSITIONAL, mirroring the released writer (`surface replace:
+  // start seq … is after end seq …` compares indices). A numeric `start > end`
+  // gate would reject the reachable span of two blocks whose checkpoints landed
+  // in descending seq order — see the note in resolveSurfaceRange.
+  const surfaceNodes = session.surface.nodes
+  const writeStartIdx = surfaceNodes.indexOf(input.start as SurfaceSeq)
+  const writeEndIdx = surfaceNodes.indexOf(input.end as SurfaceSeq)
+  if (writeStartIdx >= 0 && writeEndIdx >= 0 && writeStartIdx > writeEndIdx) {
     throw new Error(`billion-context: reversed range ${input.start}..${input.end}`)
   }
   if (eventAtOf(session, input.start) === undefined || eventAtOf(session, input.end) === undefined) {

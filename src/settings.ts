@@ -44,7 +44,6 @@ export const SETTINGS_KEYS = [
   'nudgeMaxContextLimitPct',
   'nudgeEmergencyThresholdPct',
   'autoNudge',
-  'userVerbatimKeep',
 ] as const
 
 export type SettingsKey = (typeof SETTINGS_KEYS)[number]
@@ -59,12 +58,6 @@ export interface AcpSettings {
   readonly nudgeMaxContextLimitPct: number
   readonly nudgeEmergencyThresholdPct: number
   readonly autoNudge: boolean
-  /**
-   * 用户消息原文保留条数。0（引擎默认，与内核 `defaultConfig` 镜像）= 方案 A：
-   * 全部 user 消息原文保留，永不进压缩范围；N>0 = 方案 B 逃生阀：只保留最近 N 条，
-   * 更老的允许进 T3（仍须过引用保真门）。与 `preserveRecentMessages` 不同轴。
-   */
-  readonly userVerbatimKeep?: number
 }
 
 /** Input shape (everything optional — omitted keys fall back to defaults). */
@@ -80,17 +73,6 @@ export const SETTING_DEFAULTS = {
   nudgeMaxContextLimitPct: 0.7,
   nudgeEmergencyThresholdPct: 0.85,
   autoNudge: true,
-  /**
-   * 宿主默认走**方案 B 逃生阀**（最近 12 条 user 原文保留，更老的允许进 T3）。
-   *
-   * 与内核 `defaultConfig.userVerbatimKeep = 0`（方案 A）**刻意不同层**：
-   * - 内核层默认 0 —— RL-6 要求内核默认即方案 A，内核自身不得替使用方做取舍；
-   * - 宿主层默认 12 —— 宿主的压缩单元是「会话跨度」，而真实跨度天然包含旧 user 轮。
-   *   若宿主也取 0，任何含 user 轮的跨度都会被内核硬拒，压缩能力直接归零
-   *   （2026-10-27 实测：bcdsh 从 404 pass 掉到 73 fail）。
-   * 12 是计划书给的暂定起点，修订触发：TASK-5 引用保真门的回归数据。
-   */
-  userVerbatimKeep: 12,
 } as const
 
 /**
@@ -105,7 +87,6 @@ export interface AcpSettingsCompositionEntry {
   readonly nudgeMaxContextLimitPct?: number
   readonly nudgeEmergencyThresholdPct?: number
   readonly autoNudge?: boolean
-  readonly userVerbatimKeep?: number
 }
 
 /**
@@ -124,7 +105,6 @@ export function filterSettingsEntry(entry: AcpSettingsCompositionEntry): AcpSett
     ...(entry.nudgeMaxContextLimitPct !== undefined ? { nudgeMaxContextLimitPct: entry.nudgeMaxContextLimitPct } : {}),
     ...(entry.nudgeEmergencyThresholdPct !== undefined ? { nudgeEmergencyThresholdPct: entry.nudgeEmergencyThresholdPct } : {}),
     ...(entry.autoNudge !== undefined ? { autoNudge: entry.autoNudge } : {}),
-    ...(entry.userVerbatimKeep !== undefined ? { userVerbatimKeep: entry.userVerbatimKeep } : {}),
   }
 }
 
@@ -172,7 +152,6 @@ export function resolveAcpSettings(input: AcpSettingsInput): AcpSettings {
     nudgeMaxContextLimitPct: input.nudgeMaxContextLimitPct ?? SETTING_DEFAULTS.nudgeMaxContextLimitPct,
     nudgeEmergencyThresholdPct: input.nudgeEmergencyThresholdPct ?? SETTING_DEFAULTS.nudgeEmergencyThresholdPct,
     autoNudge: input.autoNudge ?? SETTING_DEFAULTS.autoNudge,
-    userVerbatimKeep: input.userVerbatimKeep ?? SETTING_DEFAULTS.userVerbatimKeep,
   }
 }
 
@@ -189,16 +168,6 @@ export const AcpSettingsSchema = z.object({
   nudgeMaxContextLimitPct: z.number().min(0).max(1).default(SETTING_DEFAULTS.nudgeMaxContextLimitPct),
   nudgeEmergencyThresholdPct: z.number().min(0).max(1).default(SETTING_DEFAULTS.nudgeEmergencyThresholdPct),
   autoNudge: z.boolean().default(SETTING_DEFAULTS.autoNudge),
-  // 无 .default()：默认值由 SETTING_DEFAULTS 单点提供（同 modelContextLimit 的写法）。
-  // `.description()` 是给人看的口径说明：容量单位是「role=user 的消息条数」，不是 token、
-  // 也不是 turn 总数（一条用户输入 = 一条 user 消息；同 turn 内插话各占一格）。
-  userVerbatimKeep: z
-    .number()
-    .step(1)
-    .min(0)
-    .description(
-      '最近 N 条用户输入的消息原文永久保留、不进压缩；0 = 全部用户输入原文保留（压缩余量最小）',
-    ),
 })
 
 /**
@@ -240,15 +209,6 @@ export const AcpPluginConfigSchema = z.object({
   nudgeMaxContextLimitPct: markVolatile(z.number().min(0).max(1)),
   nudgeEmergencyThresholdPct: markVolatile(z.number().min(0).max(1)),
   autoNudge: markVolatile(z.boolean()),
-  userVerbatimKeep: markVolatile(
-    z
-      .number()
-      .step(1)
-      .min(0)
-      .description(
-        '最近 N 条用户输入的消息原文永久保留、不进压缩；0 = 全部用户输入原文保留（压缩余量最小）',
-      ),
-  ),
 })
 
 /** What changed between two settings snapshots, and what the engine must do about it. */
@@ -283,16 +243,6 @@ export function describeSettingsChange(prev: AcpSettings, next: AcpSettings): Se
   if (next.nudgeMaxContextLimitPct >= next.nudgeEmergencyThresholdPct) {
     warnings.push(
       `nudgeMaxContextLimitPct (${next.nudgeMaxContextLimitPct}) >= nudgeEmergencyThresholdPct (${next.nudgeEmergencyThresholdPct}) — the emergency tier loses its headroom`,
-    )
-  }
-  // 0 → N>0 是「放开 user 原文保护」的方向性变更：从这一步起，更老的 user 消息
-  // 可以进 T3，摘要是否如实引用原文就完全依赖引用保真门。下一 step 生效，不需
-  // 清 window 缓存/Nudge 去重（两件事都与压缩范围无关）。
-  const prevKeep = prev.userVerbatimKeep ?? 0
-  const nextKeep = next.userVerbatimKeep ?? 0
-  if (prevKeep === 0 && nextKeep > 0) {
-    warnings.push(
-      `userVerbatimKeep 0 → ${nextKeep}: older user messages may now enter T3 — quote fidelity then depends on the reference-fidelity gate`,
     )
   }
   return {

@@ -155,6 +155,9 @@ export declare function guardedRowsInSpan(guarded: ReadonlySet<number>, shadowed
 export declare function liveCarrierRejectionNote(start: number, end: number, carriers: readonly {
     seq: number;
     kernelBlockId: string;
+}[], shadowed?: readonly number[], compressibleSpans?: readonly {
+    start: number;
+    end: number;
 }[]): string;
 export declare function protectedRowRejectionNote(start: number, end: number, hits: readonly number[], shadowed: readonly number[], session?: Session): string;
 /**

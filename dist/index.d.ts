@@ -79,12 +79,6 @@ export interface AcpConfig {
      */
     readonly nudgeEmergencyThresholdPct?: number;
     /**
-     * 用户消息原文保留条数。0（引擎默认，与内核 `defaultConfig` 镜像）= 方案 A：
-     * 全部 user 消息原文保留、永不进压缩范围；N>0 = 方案 B 逃生阀：只保留最近 N 条，
-     * 更老的允许进 T3（仍须过引用保真门）。与 `preserveRecentMessages` 不同轴。
-     */
-    readonly userVerbatimKeep?: number;
-    /**
      * Named bundle for the three nudge thresholds — how eagerly the model is
      * asked to compress, in one word. One of 'preserve' | 'relaxed' | 'balanced'
      * | 'efficient' | 'aggressive' (see src/presets.ts). It fills ONLY the nudge
@@ -164,7 +158,6 @@ export declare class AcpCompactionEngine extends CompactionEngine {
         nudgeMaxContextLimitPct: import("@deepseek-ai/schemastery").default<number, number, "plain">;
         nudgeEmergencyThresholdPct: import("@deepseek-ai/schemastery").default<number, number, "plain">;
         autoNudge: import("@deepseek-ai/schemastery").default<boolean, boolean, "plain">;
-        userVerbatimKeep: import("@deepseek-ai/schemastery").default<number, number, "plain">;
     }>>, Schemastery.ObjectT<NoInfer<{
         modelContextLimit: import("@deepseek-ai/schemastery").default<number, number, "plain">;
         autoModelContextLimit: import("@deepseek-ai/schemastery").default<boolean, boolean, "plain">;
@@ -172,7 +165,6 @@ export declare class AcpCompactionEngine extends CompactionEngine {
         nudgeMaxContextLimitPct: import("@deepseek-ai/schemastery").default<number, number, "plain">;
         nudgeEmergencyThresholdPct: import("@deepseek-ai/schemastery").default<number, number, "plain">;
         autoNudge: import("@deepseek-ai/schemastery").default<boolean, boolean, "plain">;
-        userVerbatimKeep: import("@deepseek-ai/schemastery").default<number, number, "plain">;
     }>>, "plain">;
     /** The framework-agnostic ACP compression core, reused verbatim. */
     readonly kernel: CompressionCore;

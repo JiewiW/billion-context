@@ -332,16 +332,13 @@ var USER_VERBATIM_PROVENANCES = /* @__PURE__ */ new Set(["user-turn", "user-mate
 function isUserVerbatimProvenance(provenance) {
   return provenance === void 0 || USER_VERBATIM_PROVENANCES.has(provenance);
 }
-function collectUserVerbatimIds(messages, keep) {
-  const userIndices = [];
-  messages.forEach((message, index) => {
-    if (message.role !== "user") return;
-    if (!isUserVerbatimProvenance(message.provenance)) return;
-    userIndices.push(index);
-  });
-  const kept = keep > 0 ? userIndices.slice(-keep) : userIndices;
+function collectUserVerbatimIds(messages) {
   const ids = /* @__PURE__ */ new Set();
-  for (const index of kept) ids.add(messages[index].id);
+  for (const message of messages) {
+    if (message.role !== "user") continue;
+    if (!isUserVerbatimProvenance(message.provenance)) continue;
+    ids.add(message.id);
+  }
   return ids;
 }
 function prune(messages, state, options = {}) {
@@ -368,10 +365,7 @@ function prune(messages, state, options = {}) {
     stripOrphanedToolResults(
       stripOrphanedToolCalls(
         rebuildMessages(messages, coveredBases, firstUserIndex, anchors, {
-          userVerbatimIds: collectUserVerbatimIds(
-            messages,
-            options.userVerbatimKeep ?? 0
-          )
+          userVerbatimIds: collectUserVerbatimIds(messages)
         })
       )
     )
@@ -680,8 +674,6 @@ function defaultConfig(modelContextLimit, overrides = {}) {
     protectedTools: [],
     protectedLatestTools: [],
     preserveRecentMessages: 5,
-    // 方案 A 的语义：0 = 全部 user 消息原文保留。
-    userVerbatimKeep: 0,
     preserveRecentTokens: 5e3,
     modelContextLimit,
     absorb: {
@@ -751,9 +743,6 @@ function validateConfig(config) {
   }
   if (config.truncate.terminalEscapeAfter !== void 0 && (!Number.isInteger(config.truncate.terminalEscapeAfter) || config.truncate.terminalEscapeAfter < 0)) {
     errors.push("truncate.terminalEscapeAfter must be an integer >= 0");
-  }
-  if (config.userVerbatimKeep !== void 0 && (!Number.isInteger(config.userVerbatimKeep) || config.userVerbatimKeep < 0)) {
-    errors.push("userVerbatimKeep must be an integer >= 0");
   }
   if (config.compress.quoteFidelityMode !== void 0 && config.compress.quoteFidelityMode !== "off" && config.compress.quoteFidelityMode !== "warn" && config.compress.quoteFidelityMode !== "enforce") {
     errors.push('compress.quoteFidelityMode must be "off", "warn" or "enforce"');
@@ -4731,10 +4720,7 @@ var assignRefsNode = {
   run(io, ctx) {
     const hasProtection = ctx.config.protectedTools.length > 0 || !!ctx.config.isToolProtected || (ctx.config.protectedLatestTools?.length ?? 0) > 0;
     const latest = hasProtection ? collectLatestProtected(io.messages, ctx.config) : void 0;
-    const keptUserIds = collectUserVerbatimIds(
-      io.messages,
-      ctx.config.userVerbatimKeep ?? 0
-    );
+    const keptUserIds = collectUserVerbatimIds(io.messages);
     const protectedFn = (m) => hasMediaPayload(m) || // 用户消息保护：保住「先/不要/必须」这类限定强调
     keptUserIds.has(m.id) || (hasProtection ? isMessageProtected(m, ctx.config) || (latest ? isMessageLatestProtected(m, latest) : false) : false);
     const existing = {
@@ -4766,12 +4752,10 @@ var syncBlocksNode = {
 };
 var pruneNode = {
   name: "prune",
-  run(io, ctx) {
+  run(io) {
     return {
       ...io,
-      messages: prune(io.messages, io.state, {
-        userVerbatimKeep: ctx.config.userVerbatimKeep ?? 0
-      })
+      messages: prune(io.messages, io.state)
     };
   }
 };
@@ -5131,25 +5115,21 @@ function applySingleRange(input) {
     warnings
   });
   validateCompressionRange(input, filteredIds, consumedBlockIds.length);
-  const protectedUserIds = collectUserVerbatimIds(
-    input.messages,
-    input.config.userVerbatimKeep ?? 0
-  );
+  const protectedUserIds = collectUserVerbatimIds(input.messages);
   const hitProtectedUserIds = filteredIds.filter(
     (id) => protectedUserIds.has(id)
   );
   if (hitProtectedUserIds.length > 0) {
-    const keep = input.config.userVerbatimKeep ?? 0;
     const runs = compressibleRunsAround(
       rangeMessageIds,
       protectedUserIds,
       input.state.messageRefs.byRaw
     );
-    const hint = runs.length === 0 ? "Every message in this range is protected \u2014 pick a range that contains at least one non-user message, or set userVerbatimKeep to a positive count to release older user messages into compression." : `Compress the remaining part(s) instead: ${runs.map((run) => `${run.startRef}..${run.endRef}`).join(", ")} \u2014 each is a contiguous run with no protected message inside.`;
+    const hint = runs.length === 0 ? "Every message in this range is protected \u2014 pick a range that contains at least one non-user message." : `Compress the remaining part(s) instead: ${runs.map((run) => `${run.startRef}..${run.endRef}`).join(", ")} \u2014 each is a contiguous run with no protected message inside.`;
     throw new Error(
       `Cannot compress user message(s) ${hitProtectedUserIds.join(
         ", "
-      )}: protected verbatim (userVerbatimKeep=${keep}; 0 = every user message). A compression range replaces its whole span, so excluding them would drop them from the visible context without recording them in the new block. ${hint}`
+      )}: user messages are always kept verbatim. A compression range replaces its whole span, so excluding them would drop them from the visible context without recording them in the new block. ${hint}`
     );
   }
   let compressedTokens = 0;
@@ -6060,11 +6040,10 @@ function collectVisible(messages, state, countTokens) {
   });
   return { visible, summaryTokens };
 }
-function verbatimSection(keep, userStats) {
-  const head = keep > 0 ? `  userVerbatimKeep=${keep} (last ${keep} preserved; older may enter T3)` : "  userVerbatimKeep=0 (all user messages preserved verbatim)";
+function verbatimSection(userStats) {
   return [
     "USER MESSAGE PROTECTION",
-    head,
+    "  all user messages are preserved verbatim (never compressed)",
     `  user messages: ${userStats.count} msgs / ${formatTokens2(userStats.tokens)} tok (${pct(userStats.tokens, userStats.visibleTotal)}% of visible) \u2014 irreducible floor`
   ];
 }
@@ -6104,7 +6083,6 @@ function buildStatusReport(state, messages, countTokens, options = {}) {
     countTokens,
     limit,
     options.meta,
-    options.userVerbatimKeep,
     // 口径：从原始 messages 数 user 消息（受保护的是 BLOCKED、无 ref，
     // collectVisible 会把它们整个跳过）；分母仍用可见总量，与前一行同口径。
     {
@@ -6125,7 +6103,7 @@ function surfaceLine(meta) {
   if (parts.length === 0) return null;
   return `ACTIVE SURFACE: ${parts.join(" | ")}`;
 }
-function renderOverview(visible, summaryTokens, blocks, state, countTokens, limit, meta, userVerbatimKeep, userStats) {
+function renderOverview(visible, summaryTokens, blocks, state, countTokens, limit, meta, userStats) {
   const lines = [];
   const surface = surfaceLine(meta);
   if (surface) {
@@ -6155,10 +6133,8 @@ function renderOverview(visible, summaryTokens, blocks, state, countTokens, limi
       `  Top tools: ${topTypes.map(([t, n]) => `${t} (${pct(n, total)}%)`).join(", ")}`
     );
   }
-  if (userVerbatimKeep !== void 0) {
-    lines.push("");
-    lines.push(...verbatimSection(userVerbatimKeep, userStats));
-  }
+  lines.push("");
+  lines.push(...verbatimSection(userStats));
   lines.push("");
   if (blocks.length === 0) {
     lines.push("COMPRESSED BLOCKS");
@@ -7726,9 +7702,6 @@ function recoverStaleRange(session, start, end) {
 }
 function resolveSurfaceRange(session, start, end) {
   const nodes = session.surface.nodes;
-  if (start > end) {
-    throw new Error(`billion-context: reversed range ${start}..${end}`);
-  }
   let requestedStartIdx = nodes.indexOf(start);
   let requestedEndIdx = nodes.indexOf(end);
   let recovered = false;
@@ -7756,9 +7729,6 @@ function resolveSurfaceRange(session, start, end) {
   if (requestedStartIdx > requestedEndIdx) {
     throw new Error(`billion-context: reversed range ${start}..${end}`);
   }
-  if (start > end) {
-    throw new Error(`billion-context: reversed range ${start}..${end}`);
-  }
   const cleanBefore = (index) => {
     const node = nodes[index];
     const event = eventAtOf(session, node);
@@ -7781,7 +7751,7 @@ function resolveSurfaceRange(session, start, end) {
   while (endIdx >= startIdx && !cleanAfter(endIdx)) {
     endIdx -= 1;
   }
-  if (startIdx <= endIdx && nodes[startIdx] <= nodes[endIdx]) {
+  if (startIdx <= endIdx) {
     return recovered ? { start: nodes[startIdx], end: nodes[endIdx], recovered: true } : { start: nodes[startIdx], end: nodes[endIdx] };
   }
   if (recovered) {
@@ -7811,7 +7781,7 @@ function shadowedSeqsOf(session, start, end) {
   return nodes.slice(startIdx, endIdx + 1);
 }
 function isExactSurfaceSpan(session, start, end, declared) {
-  if (start > end || declared.length === 0) return false;
+  if (declared.length === 0) return false;
   const nodes = session.surface.nodes;
   const startIdx = nodes.indexOf(start);
   const endIdx = nodes.indexOf(end);
@@ -7848,7 +7818,10 @@ function runCompactionTransaction(session, input) {
   const turn = findOpenTurn(sessionEventsOf(session));
   const compactionId = CompactionId(randomUUID());
   const seqs = [];
-  if (input.start > input.end) {
+  const surfaceNodes = session.surface.nodes;
+  const writeStartIdx = surfaceNodes.indexOf(input.start);
+  const writeEndIdx = surfaceNodes.indexOf(input.end);
+  if (writeStartIdx >= 0 && writeEndIdx >= 0 && writeStartIdx > writeEndIdx) {
     throw new Error(`billion-context: reversed range ${input.start}..${input.end}`);
   }
   if (eventAtOf(session, input.start) === void 0 || eventAtOf(session, input.end) === void 0) {
@@ -8546,7 +8519,6 @@ function kernelConfigFor(input) {
   if (input.nudgeMaxContextLimitPct !== void 0) nudgePatch.maxContextLimitPct = input.nudgeMaxContextLimitPct;
   if (input.nudgeEmergencyThresholdPct !== void 0) nudgePatch.emergencyThresholdPct = input.nudgeEmergencyThresholdPct;
   const overrides = {
-    ...input.userVerbatimKeep !== void 0 ? { userVerbatimKeep: input.userVerbatimKeep } : {},
     ...input.coreOverrides
   };
   if (Object.keys(nudgePatch).length > 0 || input.coreOverrides?.nudge) {
@@ -9056,6 +9028,17 @@ function mnRefIndex(value) {
   const index = Number(match[1]);
   return index >= 1 && index <= 9999999 ? index : null;
 }
+function normalizeBlockBoundaryPair(session, rawStart, rawEnd, startSeq, endSeq) {
+  const isBlockRef = (value) => /^b\d+$/.test(String(value).trim());
+  if (!isBlockRef(rawStart) || !isBlockRef(rawEnd)) return null;
+  if (String(rawStart).trim() === String(rawEnd).trim()) return null;
+  const nodes = session.surface.nodes;
+  const startIdx = nodes.indexOf(startSeq);
+  const endIdx = nodes.indexOf(endSeq);
+  if (startIdx < 0 || endIdx < 0) return null;
+  if (startIdx <= endIdx) return null;
+  return { start: endSeq, end: startSeq };
+}
 function parseBoundary2(value, byRef, session) {
   const text = String(value).trim();
   if (/^b\d+$/.test(text)) {
@@ -9130,11 +9113,47 @@ function guardedRowsInSpan(guarded, shadowed) {
   const inSpan = new Set(shadowed);
   return [...guarded].filter((seq) => inSpan.has(seq)).sort((a, b) => a - b);
 }
-function liveCarrierRejectionNote(start, end, carriers) {
+function liveCarrierRejectionNote(start, end, carriers, shadowed, compressibleSpans) {
   const list = carriers.map((carrier) => `seq ${carrier.seq} (${carrier.kernelBlockId})`).join(", ");
   const first = carriers[0];
   const last = carriers[carriers.length - 1];
-  return `  seqs ${start}..${end} rejected \u2014 checkpoint ${list} carries the visible summary of a still-active block, and a plain seq range never supersedes one. Distill it with the block ids instead (compress({ content: [{ startSeq: "${first.kernelBlockId}", endSeq: "${last.kernelBlockId}", summary }] })), or cut the span around those seqs.`;
+  const carrierSeqs = new Set(carriers.map((carrier) => carrier.seq));
+  const slices = [];
+  if (shadowed !== void 0) {
+    const allowed = compressibleSpans === void 0 ? void 0 : (seq) => compressibleSpans.some((span) => seq >= span.start && seq <= span.end);
+    let runStart;
+    let runEnd;
+    const flush = () => {
+      if (runStart === void 0 || runEnd === void 0) return;
+      slices.push(`${runStart}..${runEnd}`);
+      runStart = void 0;
+      runEnd = void 0;
+    };
+    for (const seq of shadowed) {
+      if (carrierSeqs.has(seq)) {
+        flush();
+        continue;
+      }
+      if (allowed !== void 0 && !allowed(seq)) {
+        flush();
+        continue;
+      }
+      if (runStart === void 0) runStart = seq;
+      runEnd = seq;
+    }
+    flush();
+  }
+  const recovery = shadowed === void 0 ? "" : slices.length === 0 ? " Every message in this span is either a carrier, behind one, or inside the protected zone \u2014 pick a DIFFERENT span (acp_status lists the live ranges)." : ` Compress the remaining part(s) instead: ${slices.join(", ")} \u2014 each is a contiguous run the kernel will accept.`;
+  return `  seqs ${start}..${end} rejected \u2014 checkpoint ${list} carries the visible summary of a still-active block, and a plain seq range never supersedes one. Distill it with the block ids instead (compress({ content: [{ startSeq: "${first.kernelBlockId}", endSeq: "${last.kernelBlockId}", summary }] })), or cut the span around those seqs.${recovery}`;
+}
+function compressibleSeqSpans(session, turn) {
+  const ranges = turn.nudge?.compressibleRanges;
+  if (ranges === void 0) return void 0;
+  const seqs = buildCompressibleSeqRanges(session, {
+    ranges,
+    refs: turn.state.messageRefs
+  });
+  return seqs.map((range) => ({ start: range.start, end: range.end }));
 }
 function protectedRowRejectionNote(start, end, hits, shadowed, session) {
   const preview = hits.slice(0, 4).join(", ");
@@ -9239,10 +9258,20 @@ async function handleCompress(env, args, exec) {
   const rejectedNotes = [];
   const seenRangeKeys = /* @__PURE__ */ new Set();
   const duplicateRangeNotes = [];
+  const splitNotes = [];
+  const reorderNotes = [];
   const guardedSeqs = guardedSurfaceSeqsOf(session);
   for (const range of args.content) {
-    const startSeq = parseBoundary2(range.startSeq, byRef, session);
-    const endSeq = parseBoundary2(range.endSeq, byRef, session);
+    let startSeq = parseBoundary2(range.startSeq, byRef, session);
+    let endSeq = parseBoundary2(range.endSeq, byRef, session);
+    const reorder = normalizeBlockBoundaryPair(session, range.startSeq, range.endSeq, startSeq, endSeq);
+    if (reorder !== null) {
+      startSeq = reorder.start;
+      endSeq = reorder.end;
+      reorderNotes.push(
+        `  seqs ${range.startSeq}..${range.endSeq} re-ordered to ${reorder.start}..${reorder.end} \u2014 the blocks' checkpoints sit in the opposite order on the surface (a checkpoint's seq is assigned when the block lands, so it can be newer than the position it takes)`
+      );
+    }
     let resolved;
     try {
       resolved = resolveSurfaceRange(session, startSeq, endSeq);
@@ -9275,7 +9304,75 @@ async function handleCompress(env, args, exec) {
     if (startBlockRef == null && endBlockRef == null) {
       const carriers = liveCheckpointCarriersInSpan(session, shadowedSpan);
       if (carriers.length > 0) {
-        rejectedNotes.push(liveCarrierRejectionNote(resolved.start, resolved.end, carriers));
+        const carrierSeqs = new Set(carriers.map((carrier) => carrier.seq));
+        const runs = [];
+        let run = [];
+        for (const seq of shadowedSpan) {
+          if (carrierSeqs.has(seq)) {
+            if (run.length > 0) runs.push(run);
+            run = [];
+            continue;
+          }
+          run.push(seq);
+        }
+        if (run.length > 0) runs.push(run);
+        const allowedSpans = compressibleSeqSpans(session, turn);
+        const inAllowed = (seq) => allowedSpans === void 0 || allowedSpans.some((span) => seq >= span.start && seq <= span.end);
+        const usable = [];
+        for (const candidate of runs) {
+          let piece = [];
+          for (const seq of candidate) {
+            if (inAllowed(seq)) {
+              piece.push(seq);
+              continue;
+            }
+            if (piece.length > 0) usable.push(piece);
+            piece = [];
+          }
+          if (piece.length > 0) usable.push(piece);
+        }
+        if (usable.length === 0) {
+          rejectedNotes.push(liveCarrierRejectionNote(resolved.start, resolved.end, carriers, shadowedSpan, allowedSpans));
+          continue;
+        }
+        const landedRuns = [];
+        for (const candidate of usable) {
+          const runStart = candidate[0];
+          const runEnd = candidate[candidate.length - 1];
+          let runResolved;
+          try {
+            runResolved = resolveSurfaceRange(session, runStart, runEnd);
+          } catch {
+            rejectedNotes.push(`  seqs ${runStart}..${runEnd} skipped \u2014 it does not resolve to a tool-pairing-balanced span on its own (the carrier split left it unbalanced)`);
+            continue;
+          }
+          const runStartRef = blockRefForSummarySeq(session, runResolved.start) ?? edgeRefForSeq(session, byRaw, runResolved.start, "start", runResolved.end);
+          const runEndRef = blockRefForSummarySeq(session, runResolved.end) ?? edgeRefForSeq(session, byRaw, runResolved.end, "end", runResolved.start);
+          if (runStartRef === void 0 || runEndRef === void 0) {
+            rejectedNotes.push(`  seqs ${runStart}..${runEnd} skipped \u2014 its edges carry no kernel ref`);
+            continue;
+          }
+          const runKey = `${runStartRef}::${runEndRef}`;
+          if (seenRangeKeys.has(runKey)) {
+            duplicateRangeNotes.push(`  seqs ${runStart}..${runEnd} resolve to the same span as an earlier range in this call (${runResolved.start}..${runResolved.end}) \u2014 skipped`);
+            continue;
+          }
+          seenRangeKeys.add(runKey);
+          ranges.push({
+            ...runResolved,
+            startSeq: runStart,
+            endSeq: runEnd,
+            startRef: runStartRef,
+            endRef: runEndRef,
+            ...Array.isArray(range.verifiedReadings) && range.verifiedReadings.length > 0 ? { verifiedReadings: range.verifiedReadings.map(String) } : {},
+            summary: range.summary,
+            ...(range.topic ?? args.topic) === void 0 ? {} : { topic: range.topic ?? args.topic }
+          });
+          landedRuns.push(`${runStart}..${runEnd}`);
+        }
+        splitNotes.push(
+          `  seqs ${resolved.start}..${resolved.end} split around checkpoint ${carriers.map((carrier) => `seq ${carrier.seq} (${carrier.kernelBlockId})`).join(", ")} \u2014 the active block's summary stays on the surface; landed ${landedRuns.length > 0 ? landedRuns.join(", ") : "nothing"}`
+        );
         continue;
       }
     }
@@ -9300,7 +9397,7 @@ async function handleCompress(env, args, exec) {
     });
   }
   if (ranges.length === 0) {
-    const text = ["Compressed 0 block(s), ~0 tokens reclaimed.", ...alreadyCompressedNotes, ...duplicateRangeNotes, ...rejectedNotes];
+    const text = ["Compressed 0 block(s), ~0 tokens reclaimed.", ...alreadyCompressedNotes, ...duplicateRangeNotes, ...reorderNotes, ...splitNotes, ...rejectedNotes];
     if (alreadyCompressedNotes.length > 0) {
       text.push("  (all requested ranges were already compressed \u2014 decompress a block to recover its originals)");
     } else if (duplicateRangeNotes.length > 0 && rejectedNotes.length === 0) {
@@ -9401,6 +9498,8 @@ async function handleCompress(env, args, exec) {
     ...failedLines,
     ...alreadyCompressedNotes,
     ...duplicateRangeNotes,
+    ...reorderNotes,
+    ...splitNotes,
     ...rejectedNotes,
     ...lines
   ];
@@ -9585,12 +9684,7 @@ async function handleStatus(env, rawArgs, exec) {
     surface.filter((event) => isCheckpointNode(event) === false),
     toolNames
   );
-  const report = buildStatusReport(turn.state, statusMessages, defaultCountTokens, {
-    ...args,
-    // 用户消息保护口径必须让模型看见：acp_status 是它决定「压哪一段」的依据，
-    // 不知道 user 消息受保护就会反复构造出必然被拒的范围。
-    userVerbatimKeep: config.userVerbatimKeep ?? 0
-  });
+  const report = buildStatusReport(turn.state, statusMessages, defaultCountTokens, args);
   const lines = [report];
   if (args.scope === void 0) {
     const nudge = turn.nudge;
@@ -9672,25 +9766,13 @@ var SETTINGS_KEYS = [
   "nudgeMinContextLimitPct",
   "nudgeMaxContextLimitPct",
   "nudgeEmergencyThresholdPct",
-  "autoNudge",
-  "userVerbatimKeep"
+  "autoNudge"
 ];
 var SETTING_DEFAULTS = {
   autoModelContextLimit: true,
   nudgeMaxContextLimitPct: 0.7,
   nudgeEmergencyThresholdPct: 0.85,
-  autoNudge: true,
-  /**
-   * 宿主默认走**方案 B 逃生阀**（最近 12 条 user 原文保留，更老的允许进 T3）。
-   *
-   * 与内核 `defaultConfig.userVerbatimKeep = 0`（方案 A）**刻意不同层**：
-   * - 内核层默认 0 —— RL-6 要求内核默认即方案 A，内核自身不得替使用方做取舍；
-   * - 宿主层默认 12 —— 宿主的压缩单元是「会话跨度」，而真实跨度天然包含旧 user 轮。
-   *   若宿主也取 0，任何含 user 轮的跨度都会被内核硬拒，压缩能力直接归零
-   *   （2026-10-27 实测：bcdsh 从 404 pass 掉到 73 fail）。
-   * 12 是计划书给的暂定起点，修订触发：TASK-5 引用保真门的回归数据。
-   */
-  userVerbatimKeep: 12
+  autoNudge: true
 };
 function filterSettingsEntry(entry) {
   return {
@@ -9699,8 +9781,7 @@ function filterSettingsEntry(entry) {
     ...entry.nudgeMinContextLimitPct !== void 0 ? { nudgeMinContextLimitPct: entry.nudgeMinContextLimitPct } : {},
     ...entry.nudgeMaxContextLimitPct !== void 0 ? { nudgeMaxContextLimitPct: entry.nudgeMaxContextLimitPct } : {},
     ...entry.nudgeEmergencyThresholdPct !== void 0 ? { nudgeEmergencyThresholdPct: entry.nudgeEmergencyThresholdPct } : {},
-    ...entry.autoNudge !== void 0 ? { autoNudge: entry.autoNudge } : {},
-    ...entry.userVerbatimKeep !== void 0 ? { userVerbatimKeep: entry.userVerbatimKeep } : {}
+    ...entry.autoNudge !== void 0 ? { autoNudge: entry.autoNudge } : {}
   };
 }
 var VOLATILE_WRITE = /* @__PURE__ */ Symbol.for("cosmokit.volatile.write");
@@ -9726,8 +9807,7 @@ function resolveAcpSettings(input) {
     nudgeMinContextLimitPct: input.nudgeMinContextLimitPct,
     nudgeMaxContextLimitPct: input.nudgeMaxContextLimitPct ?? SETTING_DEFAULTS.nudgeMaxContextLimitPct,
     nudgeEmergencyThresholdPct: input.nudgeEmergencyThresholdPct ?? SETTING_DEFAULTS.nudgeEmergencyThresholdPct,
-    autoNudge: input.autoNudge ?? SETTING_DEFAULTS.autoNudge,
-    userVerbatimKeep: input.userVerbatimKeep ?? SETTING_DEFAULTS.userVerbatimKeep
+    autoNudge: input.autoNudge ?? SETTING_DEFAULTS.autoNudge
   };
 }
 var AcpSettingsSchema = z.object({
@@ -9736,13 +9816,7 @@ var AcpSettingsSchema = z.object({
   nudgeMinContextLimitPct: z.number().min(0).max(1),
   nudgeMaxContextLimitPct: z.number().min(0).max(1).default(SETTING_DEFAULTS.nudgeMaxContextLimitPct),
   nudgeEmergencyThresholdPct: z.number().min(0).max(1).default(SETTING_DEFAULTS.nudgeEmergencyThresholdPct),
-  autoNudge: z.boolean().default(SETTING_DEFAULTS.autoNudge),
-  // 无 .default()：默认值由 SETTING_DEFAULTS 单点提供（同 modelContextLimit 的写法）。
-  // `.description()` 是给人看的口径说明：容量单位是「role=user 的消息条数」，不是 token、
-  // 也不是 turn 总数（一条用户输入 = 一条 user 消息；同 turn 内插话各占一格）。
-  userVerbatimKeep: z.number().step(1).min(0).description(
-    "\u6700\u8FD1 N \u6761\u7528\u6237\u8F93\u5165\u7684\u6D88\u606F\u539F\u6587\u6C38\u4E45\u4FDD\u7559\u3001\u4E0D\u8FDB\u538B\u7F29\uFF1B0 = \u5168\u90E8\u7528\u6237\u8F93\u5165\u539F\u6587\u4FDD\u7559\uFF08\u538B\u7F29\u4F59\u91CF\u6700\u5C0F\uFF09"
-  )
+  autoNudge: z.boolean().default(SETTING_DEFAULTS.autoNudge)
 });
 function markVolatile(schema) {
   const capable = schema;
@@ -9754,12 +9828,7 @@ var AcpPluginConfigSchema = z.object({
   nudgeMinContextLimitPct: markVolatile(z.number().min(0).max(1)),
   nudgeMaxContextLimitPct: markVolatile(z.number().min(0).max(1)),
   nudgeEmergencyThresholdPct: markVolatile(z.number().min(0).max(1)),
-  autoNudge: markVolatile(z.boolean()),
-  userVerbatimKeep: markVolatile(
-    z.number().step(1).min(0).description(
-      "\u6700\u8FD1 N \u6761\u7528\u6237\u8F93\u5165\u7684\u6D88\u606F\u539F\u6587\u6C38\u4E45\u4FDD\u7559\u3001\u4E0D\u8FDB\u538B\u7F29\uFF1B0 = \u5168\u90E8\u7528\u6237\u8F93\u5165\u539F\u6587\u4FDD\u7559\uFF08\u538B\u7F29\u4F59\u91CF\u6700\u5C0F\uFF09"
-    )
-  )
+  autoNudge: markVolatile(z.boolean())
 });
 function describeSettingsChange(prev, next) {
   const warnings = [];
@@ -9771,13 +9840,6 @@ function describeSettingsChange(prev, next) {
   if (next.nudgeMaxContextLimitPct >= next.nudgeEmergencyThresholdPct) {
     warnings.push(
       `nudgeMaxContextLimitPct (${next.nudgeMaxContextLimitPct}) >= nudgeEmergencyThresholdPct (${next.nudgeEmergencyThresholdPct}) \u2014 the emergency tier loses its headroom`
-    );
-  }
-  const prevKeep = prev.userVerbatimKeep ?? 0;
-  const nextKeep = next.userVerbatimKeep ?? 0;
-  if (prevKeep === 0 && nextKeep > 0) {
-    warnings.push(
-      `userVerbatimKeep 0 \u2192 ${nextKeep}: older user messages may now enter T3 \u2014 quote fidelity then depends on the reference-fidelity gate`
     );
   }
   return {
@@ -10059,9 +10121,6 @@ function configListText(surface) {
     lines.push(`  ${key.padEnd(27)} ${formatSettingsValue(key, snapshot[key]).padEnd(12)} ${source}`);
   }
   lines.push("", "  changes apply to running sessions immediately (no restart)");
-  lines.push(
-    "  userVerbatimKeep counts role=user message rows (one per user input): 0 = every user input stays verbatim, N = the last N"
-  );
   lines.push("  coreOverrides (composition layer) merge LAST and beat these values on same-name keys");
   lines.push("  /acp-prune config reset <key> returns the key to the composition row / engine default");
   return lines.join("\n");
@@ -10155,11 +10214,7 @@ var DEFAULT_CONFIG = {
   // against these defaults — `coreOverrides` merges last and beats them on
   // same-name keys.
   nudgeMaxContextLimitPct: 0.7,
-  nudgeEmergencyThresholdPct: 0.85,
-  // 宿主默认走方案 B 逃生阀（最近 12 条 user 原文保留）。内核默认仍是 0（方案 A），
-  // 两层差异的原因见 src/settings.ts 的 SETTING_DEFAULTS 注释：宿主的压缩单元是
-  // 包含旧 user 轮的会话跨度，取 0 会让压缩能力归零。
-  userVerbatimKeep: 12
+  nudgeEmergencyThresholdPct: 0.85
 };
 function resolveAcpConfig(config = {}) {
   const resolved = resolvePresetThresholds({ ...DEFAULT_CONFIG, ...config }, config);
@@ -10345,14 +10400,6 @@ var AcpCompactionEngine = class extends CompactionEngine {
       },
       get nudgeEmergencyThresholdPct() {
         return engine.readSettingsSource().nudgeEmergencyThresholdPct;
-      },
-      // 用户消息原文保留条数同样必须走「LIVE 读取」：漏掉这一行会让
-      // AcpConfig.userVerbatimKeep 变成死键 —— pre-step 与 compactForOverflow
-      // 都是 kernelConfigFor({ ...this.env }) 建配置，env 上没有这个键就只剩
-      // coreOverrides 能改它，插件配置里写的值会被静默忽略，内核永远退回
-      // defaultConfig 的 0（方案 A 全保护）。
-      get userVerbatimKeep() {
-        return engine.readSettingsSource().userVerbatimKeep;
       },
       coreOverrides: this.config.coreOverrides,
       // Display-only: which named preset produced the thresholds above (if any),

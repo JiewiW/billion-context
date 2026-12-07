@@ -25,8 +25,6 @@ export interface KernelConfigInput {
   readonly nudgeMaxContextLimitPct?: number
   /** Emergency nudge threshold (bypasses per-turn dedup; capped at 3 injections per user turn — issue #108). Kernel default: 0.95. */
   readonly nudgeEmergencyThresholdPct?: number
-  /** 用户消息原文保留条数：0（默认）= 全部 user 消息原文保留、永不进压缩范围；N>0 = 只保留最近 N 条，更老的允许进 T3。Kernel default: 0. */
-  readonly userVerbatimKeep?: number
   /** Any other acp-kernel Config override (the billion-context-pi escape hatch). */
   readonly coreOverrides?: Partial<Config>
 }
@@ -42,11 +40,8 @@ export function kernelConfigFor(input: KernelConfigInput): Config {
   if (input.nudgeMaxContextLimitPct !== undefined) nudgePatch.maxContextLimitPct = input.nudgeMaxContextLimitPct
   if (input.nudgeEmergencyThresholdPct !== undefined) nudgePatch.emergencyThresholdPct = input.nudgeEmergencyThresholdPct
 
-  // userVerbatimKeep 与 nudge 阈值不同：它是独立顶层键，不走 nudge 子对象合并。
-  // 只有调用方显式给了才落 override，否则保留内核 defaultConfig 的 0（方案 A）。
-  // coreOverrides 依旧合并在后（同既有「用户覆盖最后落地」的口径）。
+  // coreOverrides 合并在后（同既有「用户覆盖最后落地」的口径）。
   const overrides: Partial<Config> = {
-    ...(input.userVerbatimKeep !== undefined ? { userVerbatimKeep: input.userVerbatimKeep } : {}),
     ...input.coreOverrides,
   }
   if (Object.keys(nudgePatch).length > 0 || input.coreOverrides?.nudge) {

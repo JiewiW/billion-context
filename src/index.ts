@@ -195,12 +195,6 @@ export interface AcpConfig {
    */
   readonly nudgeEmergencyThresholdPct?: number
   /**
-   * 用户消息原文保留条数。0（引擎默认，与内核 `defaultConfig` 镜像）= 方案 A：
-   * 全部 user 消息原文保留、永不进压缩范围；N>0 = 方案 B 逃生阀：只保留最近 N 条，
-   * 更老的允许进 T3（仍须过引用保真门）。与 `preserveRecentMessages` 不同轴。
-   */
-  readonly userVerbatimKeep?: number
-  /**
    * Named bundle for the three nudge thresholds — how eagerly the model is
    * asked to compress, in one word. One of 'preserve' | 'relaxed' | 'balanced'
    * | 'efficient' | 'aggressive' (see src/presets.ts). It fills ONLY the nudge
@@ -274,10 +268,6 @@ const DEFAULT_CONFIG: AcpConfig = {
   // same-name keys.
   nudgeMaxContextLimitPct: 0.7,
   nudgeEmergencyThresholdPct: 0.85,
-  // 宿主默认走方案 B 逃生阀（最近 12 条 user 原文保留）。内核默认仍是 0（方案 A），
-  // 两层差异的原因见 src/settings.ts 的 SETTING_DEFAULTS 注释：宿主的压缩单元是
-  // 包含旧 user 轮的会话跨度，取 0 会让压缩能力归零。
-  userVerbatimKeep: 12,
 }
 
 export function resolveAcpConfig(config: Partial<AcpConfig> = {}): AcpConfig {
@@ -634,12 +624,6 @@ export class AcpCompactionEngine extends CompactionEngine {
       get nudgeMinContextLimitPct() { return engine.readSettingsSource().nudgeMinContextLimitPct },
       get nudgeMaxContextLimitPct() { return engine.readSettingsSource().nudgeMaxContextLimitPct },
       get nudgeEmergencyThresholdPct() { return engine.readSettingsSource().nudgeEmergencyThresholdPct },
-      // 用户消息原文保留条数同样必须走「LIVE 读取」：漏掉这一行会让
-      // AcpConfig.userVerbatimKeep 变成死键 —— pre-step 与 compactForOverflow
-      // 都是 kernelConfigFor({ ...this.env }) 建配置，env 上没有这个键就只剩
-      // coreOverrides 能改它，插件配置里写的值会被静默忽略，内核永远退回
-      // defaultConfig 的 0（方案 A 全保护）。
-      get userVerbatimKeep() { return engine.readSettingsSource().userVerbatimKeep },
       coreOverrides: this.config.coreOverrides,
       // Display-only: which named preset produced the thresholds above (if any),
       // so /acp-prune status can name it. The resolved pct values above are what the

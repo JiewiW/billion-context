@@ -26,6 +26,7 @@ import {
   compactionIdsOfKernelBlocks,
   expandShadowedSeqs,
   guardedSurfaceSeqsOf,
+  buildCompressibleSeqRanges,
   isExactSurfaceSpan,
   rebuildBlockLedger,
   resolveSurfaceRange,
@@ -238,6 +239,40 @@ export function mnRefIndex(value: string): number | null {
  * against the stored state would report a false "unknown mN" and dead-loop
  * the model between acp_status and compress.
  */
+/**
+ * Re-order a block-ref boundary pair whose two checkpoints sit in the OPPOSITE
+ * order on the surface, or return null when no re-ordering applies.
+ *
+ * A checkpoint's seq is assigned when its block LANDS, not when the position it
+ * occupies was first used: after a couple of compressions the surface is locally
+ * non-monotonic, so `b1..b2` can name seqs 795→799 that occupy positions 17→16.
+ * Both this host (`resolveSurfaceRange`) and the released session writer
+ * (`surface replace: start seq … is after end seq …`) validate the span
+ * POSITIONALLY, so such a pair is unreachable as named — yet "these two blocks,
+ * in surface order" is exactly what the model meant and IS reachable.
+ *
+ * Only a BLOCK-REF pair is re-ordered: a plain seq/mN range is the model naming
+ * literal nodes, where a reversal is a real mistake and must keep failing.
+ */
+function normalizeBlockBoundaryPair(
+  session: Session,
+  rawStart: number | string,
+  rawEnd: number | string,
+  startSeq: number,
+  endSeq: number,
+): { start: number; end: number } | null {
+  const isBlockRef = (value: number | string): boolean => /^b\d+$/.test(String(value).trim())
+  if (!isBlockRef(rawStart) || !isBlockRef(rawEnd)) return null
+  if (String(rawStart).trim() === String(rawEnd).trim()) return null
+  const nodes = session.surface.nodes
+  const startIdx = nodes.indexOf(startSeq as never)
+  const endIdx = nodes.indexOf(endSeq as never)
+  if (startIdx < 0 || endIdx < 0) return null
+  // Positionally fine (whatever the seq numbers say): nothing to do.
+  if (startIdx <= endIdx) return null
+  return { start: endSeq, end: startSeq }
+}
+
 function parseBoundary(value: number | string, byRef: Record<string, string>, session: Session): number {
   const text = String(value).trim()
   if (/^b\d+$/.test(text)) {
@@ -403,6 +438,8 @@ export function liveCarrierRejectionNote(
   start: number,
   end: number,
   carriers: readonly { seq: number; kernelBlockId: string }[],
+  shadowed?: readonly number[],
+  compressibleSpans?: readonly { start: number; end: number }[],
 ): string {
   const list = carriers.map((carrier) => `seq ${carrier.seq} (${carrier.kernelBlockId})`).join(', ')
   const first = carriers[0]!
@@ -410,7 +447,70 @@ export function liveCarrierRejectionNote(
   // tier-3 condense, and suggesting `b1..b1` would silently distill only the
   // first parent.
   const last = carriers[carriers.length - 1]!
-  return `  seqs ${start}..${end} rejected — checkpoint ${list} carries the visible summary of a still-active block, and a plain seq range never supersedes one. Distill it with the block ids instead (compress({ content: [{ startSeq: "${first.kernelBlockId}", endSeq: "${last.kernelBlockId}", summary }] })), or cut the span around those seqs.`
+  // Actionable slices: with the positional span in hand we can name the exact
+  // runs that do NOT cover a carrier, so the model re-cuts in one round instead
+  // of guessing. Without it (older callers) the wording stays the
+  // instruction-only text this note has always carried (pinned by tests).
+  const carrierSeqs = new Set(carriers.map((carrier) => carrier.seq))
+  const slices: string[] = []
+  if (shadowed !== undefined) {
+    // When the caller knows the kernel's own compressible geometry, intersect
+    // with it: a run inside the protected zone (recent tail / most recent user
+    // turn) is refused by the kernel, so naming it would just move the dead end
+    // one round later. Without that knowledge the positional runs are the best
+    // available answer.
+    const allowed = compressibleSpans === undefined
+      ? undefined
+      : (seq: number) => compressibleSpans.some((span) => seq >= span.start && seq <= span.end)
+    let runStart: number | undefined
+    let runEnd: number | undefined
+    const flush = () => {
+      if (runStart === undefined || runEnd === undefined) return
+      slices.push(`${runStart}..${runEnd}`)
+      runStart = undefined
+      runEnd = undefined
+    }
+    for (const seq of shadowed) {
+      if (carrierSeqs.has(seq)) {
+        flush()
+        continue
+      }
+      if (allowed !== undefined && !allowed(seq)) {
+        flush()
+        continue
+      }
+      if (runStart === undefined) runStart = seq
+      runEnd = seq
+    }
+    flush()
+  }
+  const recovery = shadowed === undefined
+    ? ''
+    : slices.length === 0
+      ? ' Every message in this span is either a carrier, behind one, or inside the protected zone — pick a DIFFERENT span (acp_status lists the live ranges).'
+      : ` Compress the remaining part(s) instead: ${slices.join(', ')} — each is a contiguous run the kernel will accept.`
+  return `  seqs ${start}..${end} rejected — checkpoint ${list} carries the visible summary of a still-active block, and a plain seq range never supersedes one. Distill it with the block ids instead (compress({ content: [{ startSeq: "${first.kernelBlockId}", endSeq: "${last.kernelBlockId}", summary }] })), or cut the span around those seqs.${recovery}`
+}
+
+/**
+ * The kernel's own compressible geometry as surface-seq spans, or `undefined`
+ * when the turn carries no nudge decision. Used only to keep rejection advice
+ * honest (never to drive a compression itself).
+ */
+function compressibleSeqSpans(
+  session: Session,
+  turn: {
+    nudge?: { compressibleRanges?: readonly { startRef: string; endRef: string }[] }
+    state: { messageRefs: { byRef: Readonly<Record<string, string>> } }
+  },
+): { start: number; end: number }[] | undefined {
+  const ranges = turn.nudge?.compressibleRanges
+  if (ranges === undefined) return undefined
+  const seqs = buildCompressibleSeqRanges(session, {
+    ranges,
+    refs: turn.state.messageRefs,
+  })
+  return seqs.map((range) => ({ start: range.start, end: range.end }))
 }
 
 export function protectedRowRejectionNote(
@@ -632,10 +732,35 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
   // one durable transaction can ever land for it (issue #201).
   const seenRangeKeys = new Set<string>()
   const duplicateRangeNotes: string[] = []
+  // Ranges the host SPLIT around an active block's checkpoint carrier instead of
+  // refusing them (see the carrier guard below). Advisory only: the model must be
+  // able to tell that one requested span became several blocks.
+  const splitNotes: string[] = []
+  // Boundaries the host re-ordered because a block-ref pair named them in the
+  // "wrong" direction (see normalizeBlockBoundaryPair). Advisory: the model must
+  // know its bN..bM was reinterpreted, never silently reordered.
+  const reorderNotes: string[] = []
   const guardedSeqs = guardedSurfaceSeqsOf(session)
   for (const range of args.content!) {
-    const startSeq = parseBoundary(range.startSeq, byRef, session)
-    const endSeq = parseBoundary(range.endSeq, byRef, session)
+    let startSeq = parseBoundary(range.startSeq, byRef, session)
+    let endSeq = parseBoundary(range.endSeq, byRef, session)
+    // Block refs (bN) resolve to the block's checkpoint SEQ, and a checkpoint's
+    // seq is assigned when the block lands — NOT when the position it occupies
+    // was first used. After a couple of compressions the surface is locally
+    // non-monotonic (a newer checkpoint splices ahead of older residual nodes),
+    // so `b1..b2` can name a pair whose seqs run 795→799 while their POSITIONS
+    // run 17→16. Both this host and the released session writer validate the
+    // span positionally, so the pair is genuinely unreachable — but the model
+    // asked for "these two blocks, in surface order", which IS reachable. Detect
+    // exactly that shape and swap the edges, reporting it.
+    const reorder = normalizeBlockBoundaryPair(session, range.startSeq, range.endSeq, startSeq, endSeq)
+    if (reorder !== null) {
+      startSeq = reorder.start
+      endSeq = reorder.end
+      reorderNotes.push(
+        `  seqs ${range.startSeq}..${range.endSeq} re-ordered to ${reorder.start}..${reorder.end} — the blocks' checkpoints sit in the opposite order on the surface (a checkpoint's seq is assigned when the block lands, so it can be newer than the position it takes)`,
+      )
+    }
     let resolved: ResolvedSurfaceRange
     try {
       // Balance edges FIRST: the requested edges may sit mid-pair or on nodes
@@ -696,13 +821,108 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
     // the WHOLE span in one `surfaceOp`, so the carrier would leave the surface
     // anyway: the block's summary would vanish while the kernel still counts the
     // block as active. Block-ref boundaries (bN..bM) are the call that SHOULD
-    // fold carriers (tier 2/3), so the reject fires only when NEITHER edge is a
+    // fold carriers (tier 2/3), so the split fires only when NEITHER edge is a
     // block ref — the same rule the kernel applies (`resolveBoundaries` reports
     // boundary kind `block` as soon as one edge is a block ref).
+    //
+    // Since 2026-12-07 the host SPLITS around each carrier instead of refusing
+    // the whole range: the surface is not seq-monotonic after earlier
+    // compressions (a checkpoint carries a newer seq at an older position), so a
+    // positional span routinely swallows carriers that are numerically outside
+    // the range the model named. Refusing forced a second round-trip for a shape
+    // the model could not have predicted; splitting lands the request in ONE
+    // call and keeps every carrier on the surface.
     if (startBlockRef == null && endBlockRef == null) {
       const carriers = liveCheckpointCarriersInSpan(session, shadowedSpan)
       if (carriers.length > 0) {
-        rejectedNotes.push(liveCarrierRejectionNote(resolved.start, resolved.end, carriers))
+        const carrierSeqs = new Set(carriers.map((carrier) => carrier.seq))
+        // Positional runs between carriers, in surface order.
+        const runs: number[][] = []
+        let run: number[] = []
+        for (const seq of shadowedSpan) {
+          if (carrierSeqs.has(seq)) {
+            if (run.length > 0) runs.push(run)
+            run = []
+            continue
+          }
+          run.push(seq)
+        }
+        if (run.length > 0) runs.push(run)
+        // Only the parts the kernel itself would accept are worth submitting: a
+        // run that sits in the protected zone (recent tail / most recent user
+        // turn) is refused downstream, so splitting into it would only move the
+        // dead end one round later. Intersect each carrier-free run with the
+        // kernel's own compressible geometry instead of requiring a whole run to
+        // fit inside one advertised span — the runs and the advertised spans do
+        // not align (the kernel merges/snaps them independently).
+        const allowedSpans = compressibleSeqSpans(session, turn)
+        const inAllowed = (seq: number) => allowedSpans === undefined
+          || allowedSpans.some((span) => seq >= span.start && seq <= span.end)
+        const usable: number[][] = []
+        for (const candidate of runs) {
+          let piece: number[] = []
+          for (const seq of candidate) {
+            if (inAllowed(seq)) {
+              piece.push(seq)
+              continue
+            }
+            if (piece.length > 0) usable.push(piece)
+            piece = []
+          }
+          if (piece.length > 0) usable.push(piece)
+        }
+        if (usable.length === 0) {
+          rejectedNotes.push(liveCarrierRejectionNote(resolved.start, resolved.end, carriers, shadowedSpan, allowedSpans))
+          continue
+        }
+        // Re-solve each run into its own balanced span + refs. A run can still
+        // fail to balance (it may end mid tool-pair); those are reported, never
+        // silently dropped.
+        const landedRuns: string[] = []
+        for (const candidate of usable) {
+          const runStart = candidate[0]!
+          const runEnd = candidate[candidate.length - 1]!
+          let runResolved: ResolvedSurfaceRange
+          try {
+            runResolved = resolveSurfaceRange(session, runStart, runEnd)
+          } catch {
+            rejectedNotes.push(`  seqs ${runStart}..${runEnd} skipped — it does not resolve to a tool-pairing-balanced span on its own (the carrier split left it unbalanced)`)
+            continue
+          }
+          const runStartRef = blockRefForSummarySeq(session, runResolved.start)
+            ?? edgeRefForSeq(session, byRaw, runResolved.start, 'start', runResolved.end)
+          const runEndRef = blockRefForSummarySeq(session, runResolved.end)
+            ?? edgeRefForSeq(session, byRaw, runResolved.end, 'end', runResolved.start)
+          if (runStartRef === undefined || runEndRef === undefined) {
+            rejectedNotes.push(`  seqs ${runStart}..${runEnd} skipped — its edges carry no kernel ref`)
+            continue
+          }
+          const runKey = `${runStartRef}::${runEndRef}`
+          if (seenRangeKeys.has(runKey)) {
+            duplicateRangeNotes.push(`  seqs ${runStart}..${runEnd} resolve to the same span as an earlier range in this call (${runResolved.start}..${runResolved.end}) — skipped`)
+            continue
+          }
+          seenRangeKeys.add(runKey)
+          ranges.push({
+            ...runResolved,
+            startSeq: runStart,
+            endSeq: runEnd,
+            startRef: runStartRef,
+            endRef: runEndRef,
+            ...(Array.isArray(range.verifiedReadings) && range.verifiedReadings.length > 0
+              ? { verifiedReadings: range.verifiedReadings.map(String) }
+              : {}),
+            summary: range.summary,
+            ...(range.topic ?? args.topic) === undefined ? {} : { topic: range.topic ?? args.topic },
+          })
+          landedRuns.push(`${runStart}..${runEnd}`)
+        }
+        // Tell the model what actually happened, so a split is never silent.
+        splitNotes.push(
+          `  seqs ${resolved.start}..${resolved.end} split around checkpoint ${carriers
+            .map((carrier) => `seq ${carrier.seq} (${carrier.kernelBlockId})`)
+            .join(', ')} — the active block's summary stays on the surface; landed ${landedRuns.length > 0 ? landedRuns.join(', ') : 'nothing'}`,
+        )
         continue
       }
     }
@@ -735,7 +955,7 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
   // Nothing to do: every requested range was already compressed, rejected, or
   // a duplicate of an earlier range in the same call.
   if (ranges.length === 0) {
-    const text = ['Compressed 0 block(s), ~0 tokens reclaimed.', ...alreadyCompressedNotes, ...duplicateRangeNotes, ...rejectedNotes]
+    const text = ['Compressed 0 block(s), ~0 tokens reclaimed.', ...alreadyCompressedNotes, ...duplicateRangeNotes, ...reorderNotes, ...splitNotes, ...rejectedNotes]
     if (alreadyCompressedNotes.length > 0) {
       text.push('  (all requested ranges were already compressed — decompress a block to recover its originals)')
     } else if (duplicateRangeNotes.length > 0 && rejectedNotes.length === 0) {
@@ -885,6 +1105,8 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
     ...failedLines,
     ...alreadyCompressedNotes,
     ...duplicateRangeNotes,
+    ...reorderNotes,
+    ...splitNotes,
     ...rejectedNotes,
     ...lines,
   ]
@@ -1140,12 +1362,7 @@ async function handleStatus(env: ToolEnvironment, rawArgs: StatusArgs, exec: Too
   // VISIBLE total — no window semantics; drilldown scope/view/tool/sort/limit
   // pass through verbatim); the engine only appends the nudge decision line,
   // the DSH Surface anchor, and — in drilldown mode — the mN-vs-seq note.
-  const report = buildStatusReport(turn.state, statusMessages, defaultCountTokens, {
-    ...args,
-    // 用户消息保护口径必须让模型看见：acp_status 是它决定「压哪一段」的依据，
-    // 不知道 user 消息受保护就会反复构造出必然被拒的范围。
-    userVerbatimKeep: config.userVerbatimKeep ?? 0,
-  })
+  const report = buildStatusReport(turn.state, statusMessages, defaultCountTokens, args)
   const lines = [report]
   // Mirror upstream pi (`if (args.scope) return base`): a drilldown request
   // answers with the kernel report alone — the nudge decision line is an
