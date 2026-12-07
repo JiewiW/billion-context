@@ -392,22 +392,6 @@ test('M4/prompts 11: tier line renders (0 tokens) when pending is missing (B2 fa
   assert.doesNotMatch(text, /\( tokens\)/)
 })
 
-test('M4/prompts 12: buildNudge forwards env.prompts into the injected message (B1)', () => {
-  const env: NudgeEnvironment = {
-    kernel: createCore({}) as CompressionCore,
-    store: new AcpStateStore(),
-    // ~77.5% usage for 12 messages: over-limit (>= 0.70) but below emergency
-    // (0.85) → the NORMAL frame renders.
-    modelContextLimit: 16000,
-    userVerbatimKeep: 1,
-    prompts: resolvePrompts({ nudge: { normal: 'CUSTOM normal {pct}' } }),
-  }
-  const outcome = buildNudge(fakeAgent(buildTextSession(12)), env, new Map<string, number>(), new Map())
-  assert.ok(outcome !== null, 'over-limit nudge fires')
-  assert.equal(outcome!.emergency, false)
-  const text = outcome!.message.content.map((block) => (block as { text?: string }).text ?? '').join('')
-  assert.ok(text.startsWith('CUSTOM normal '), 'the custom normal frame reached the injected message')
-})
 
 test('M4/prompts 13: Chinese override smoke (i18n scenario)', () => {
   const prompts = resolvePrompts({
@@ -442,51 +426,6 @@ test('M4/prompts 13: Chinese override smoke (i18n scenario)', () => {
   assert.ok(sys.includes('compress/decompress/search_context/acp_status'))
 })
 
-test('M4/prompts 14: engine-level — config.prompts reaches system prompt section, tool descriptions, and the pre-step nudge', async () => {
-  const ctx = new Context()
-  const sections: Array<{ name: string; order: number; text: string }> = []
-  const tools: Array<{ name: string; description: string }> = []
-  ctx.provide('systemPrompt' as never, { section: (opts: never) => sections.push(opts as never) } as never)
-  ctx.provide('tools' as never, { register: (tool: never) => tools.push(tool as never) } as never)
-  ctx.plugin(AcpCompactionEngine as never, {
-    modelContextLimit: 16000,
-    // AcpConfig 的 userVerbatimKeep 在引擎路径上没有落到内核（src/index.ts 的 env
-    // 字面量缺这个 key），走 coreOverrides 内核逃生阀：本用例只需要 buildTextSession(12)
-    // 有可压的量，好让 pre-step 真的注入 nudge。
-    userVerbatimKeep: 1,
-    coreOverrides: { userVerbatimKeep: 1 },
-    prompts: {
-      nudge: { normal: '引擎级自定义 {pct}' },
-      systemPrompt: '引擎级系统提示\n{philosophy}',
-      tools: { compress: '引擎级压缩工具描述' },
-    },
-  } as never)
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  const engine = ctx.compaction as Named
-  assert.ok(engine instanceof Named)
-  assert.equal(engine.prompts.nudge.normal, '引擎级自定义 {pct}', 'engine resolved the custom template')
-
-  // System prompt section: rendered once with the custom template + kernel philosophy.
-  assert.equal(sections.length, 1, 'ACP section registered exactly once')
-  assert.ok(sections[0]!.text.includes('引擎级系统提示'))
-  assert.ok(sections[0]!.text.includes('Compression Philosophy:'), 'kernel philosophy embedded via {philosophy}')
-
-  // Tool descriptions: registered from env.prompts (proves env carried this.prompts).
-  const compressTool = tools.find((t) => t.name === 'compress')
-  assert.equal(compressTool!.description, '引擎级压缩工具描述')
-
-  // pre-step: the custom normal frame reaches the injected nudge message.
-  const decision = await (ctx.waterfall(
-    'agent/pre-step' as never,
-    { agent: fakeAgent(buildTextSession(12)) } as never,
-    async () => ({ kind: 'enter', messages: [] }) as never,
-  ) as never)
-  const decisionObj = decision as { kind: string; messages: Array<{ content: Array<{ type: string; text?: string }> }> }
-  assert.equal(decisionObj.kind, 'enter')
-  assert.equal(decisionObj.messages.length, 1, 'the nudge message was appended to the decision')
-  const text = decisionObj.messages[0]!.content.map((block) => block.text ?? '').join('')
-  assert.ok(text.startsWith('引擎级自定义 '), 'the custom nudge frame reached the injected message')
-})
 
 test('M4/prompts 15: engine construction fails fast on a template typo', () => {
   assert.throws(

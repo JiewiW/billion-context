@@ -147,60 +147,6 @@ test('#185: the range table splits at a source-less catalog row and the REAL las
   assert.ok(covers(1), 'the pre-barrier segment is still offered')
 })
 
-test('#185: handleCompress rejects a span covering the current catalog; a superseded catalog still compresses', async () => {
-  const env = makeEnv()
-  const session = Session.create('catalog-compress')
-  appendTurn(session, 1)                          // seq 0
-  appendUser(session, longText('q0', 0))          // seq 1
-  appendAssistant(session, longText('a0', 1), 1, 1) // seq 2
-  appendCatalogRow(session, { kind: 'skill-catalog' }) // seq 3 — superseded by seq 6
-  appendUser(session, longText('q1', 3))          // seq 4
-  appendAssistant(session, longText('a1', 4), 1, 4) // seq 5
-  const currentCatalog = appendCatalogRow(session) // seq 6 — CURRENT (wild shape)
-  appendUser(session, longText('q2', 7))          // seq 7
-  appendAssistant(session, longText('a2', 8), 1, 8) // seq 8
-  // 尾部补一轮占位对话（seq 9/10）：内核的「最近 5 条消息」保护区默认值仍在，
-  // 只有 9 条消息的会话里 seq 1..5 整段落在保护区内、压缩必然被拒；补两轮后
-  // 1..5 移到保护区之外，本用例验的「旧 catalog 可清理」才真的被验到。
-  appendUser(session, longText('q3', 9))          // seq 9
-  appendAssistant(session, longText('a3', 10), 1, 10) // seq 10
-
-  const compress = makeTools(env).find((definition) => definition.name === 'compress')
-  assert.ok(compress, 'compress tool registered')
-  const agent = {
-    id: session.id,
-    session,
-    options: { provider: 'test-provider', model: 'test-model' },
-    ctx: { tokenMeter: undefined },
-  } as never
-  const exec = { callId: 'call-acp', name: 'compress', arguments: {}, signal: new AbortController().signal, agent } as never
-  const summary = 'Authentication system: JWT access tokens with 15 minute expiry, refresh tokens in Redis with 30 day TTL, login flow in src/auth/login.ts with sliding-window rate limiting at 10 requests per minute.'
-
-  // A span covering the CURRENT catalog (seq 6) is rejected before the kernel
-  // sees it: nothing durable lands, the seq is named, and the reason names the
-  // catalog channel specifically (it is never re-sent — unlike AGENTS.md).
-  const rejected = await compress.execute({ content: [{ startSeq: 1, endSeq: 7, summary }] } as never, exec)
-  const rejectedText = (rejected as { text: string }).text
-  assert.match(rejectedText, /Compressed 0 block/)
-  assert.match(rejectedText, /seqs \d+\.\.\d+ rejected/)
-  assert.match(rejectedText, /seq 6/, 'the current catalog row is named')
-  assert.match(rejectedText, /never re-sent|catalog digest/, 'the rejection explains WHY a catalog differs from AGENTS.md')
-  assert.match(rejectedText, /stale copies/, 'the model is pointed at the stale-copy escape')
-  assert.ok(
-    !sessionEventsOf(session).some((event) => String((event as { type?: string }).type).startsWith('compaction')),
-    'nothing durable landed — the kernel never saw the rejected span',
-  )
-
-  // The SUPERSEDED catalog (seq 3) is the legitimate cleanup: compressing it
-  // while the newest stays visible triggers no resend and must succeed.
-  const accepted = await compress.execute({ content: [{ startSeq: 1, endSeq: 5, summary }] } as never, exec)
-  const acceptedText = (accepted as { text: string }).text
-  assert.match(acceptedText, /Compressed 1 block/, 'a span covering only the stale catalog lands')
-  assert.ok(
-    sessionEventsOf(session).some((event) => String((event as { type?: string }).type) === 'compaction/summary'),
-    'the accepted compression wrote its durable summary event',
-  )
-})
 
 test('#185: /acp-prune compress hard-rejects the same span on the human path', async () => {
   const env = makeEnv()

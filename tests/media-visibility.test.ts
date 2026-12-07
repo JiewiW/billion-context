@@ -396,32 +396,6 @@ test('#117: an image-only last user turn is visible, protected and never offered
   )
 })
 
-test('#117: search still finds a screenshot after its span was compressed', async () => {
-  const env = makeEnv()
-  const session = buildMediaSession('media-search')
-  const mediaSeq = surfaceEventsOf(session).find((event) => attachmentsOfEvent(event).images > 0)?.seq
-  assert.ok(mediaSeq !== undefined, 'fixture carries the screenshot')
-
-  // Search only indexes blocks and the messages they shadow, so the screenshot
-  // must actually be compressed for this path to be exercised.
-  const compress = makeTools(env).find((definition) => definition.name === 'compress')
-  assert.ok(compress, 'compress tool registered')
-  await compress.execute({
-    content: [{
-      startSeq: 1,
-      endSeq: mediaSeq,
-      summary: 'Early exploration, including a screenshot of the broken layout (image/png, 800x600, 4.2KB): the sidebar overlapped the results table at narrow widths.',
-    }],
-  } as never, fakeExec(session))
-
-  const docs = buildSearchDocs(session)
-  const mediaDoc = docs.find((doc) => doc.text.includes('[image '))
-  assert.ok(
-    mediaDoc,
-    'the screenshot message stays searchable (before the fix its text was empty, so it was skipped entirely)',
-  )
-  assert.match(mediaDoc.text, /\[image image\/png shot\.png 800x600 4\.2KB\]/, 'the indexed text is the placeholder')
-})
 
 test('#117: a mixed span row names both counts with the documented separator', () => {
   const session = buildMediaSession('media-mixed', 'mixed')

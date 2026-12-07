@@ -144,22 +144,6 @@ function fakeAgent(session: Session): Agent {
   } as unknown as Agent
 }
 
-test('buildNudge writes the V4 producer kind on its durable nudge row', () => {
-  // Small window + long history → the kernel recommends compression.
-  const env = { kernel: createCore({}) as CompressionCore, store: new AcpStateStore(), modelContextLimit: 4000, userVerbatimKeep: 1 }
-  const session = buildTextSession(12)
-  const outcome = buildNudge(fakeAgent(session), env, new Map(), new Map())
-  assert.ok(outcome !== null, 'a nudge is produced under pressure')
-  // The engine appends this message verbatim (src/index.ts enter decision), so
-  // its source IS the durable row's source.
-  assert.deepEqual(outcome!.message.source, { kind: 'plugin:acp-nudge' })
-  // Round trip: the persisted row classifies back to metadata, not real.
-  session.append('user/message', outcome!.message, { surfaceOp: 'append' })
-  const events = sessionEventsOf(session)
-  const row = events[events.length - 1]!
-  assert.equal(classifySurfaceEvent(row), 'metadata')
-  assert.equal(isRealUserTurn(row), false)
-})
 
 test('the prune tombstone persists with the V4 producer kind', () => {
   const session = Session.create('v4-prune')

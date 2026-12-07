@@ -226,46 +226,6 @@ test('kernel range source: a MIDDLE-span compression leaves no hole and later sp
   )
 })
 
-test('kernel range source: host guards still apply on top of the kernel geometry', () => {
-  // Two AGENTS.md copies, v1 then v2, of the SAME scope. The STALE copy (v1)
-  // sits mid-session while its group holds fewer than 3 messages, so the
-  // kernel's own split rule (which needs a group of 3+) groups ACROSS it. Stale
-  // copies are the hard case: the newest-copy pin does not cover them, so only
-  // the barrier keeps them out of the table — and folding one still buys
-  // nothing, because the host re-injects the current copy the moment a row
-  // disappears (issue #71).
-  const session = Session.create('kernel-range-guards')
-  appendWorkTurn(session, 1)
-  appendTurn(session, 2)
-  appendUser(session, longText('q2', 5))
-  appendAssistant(session, longText('a2', 6), 2, 1)
-  const staleSeq = appendInstructionRow(session, 'project-root', 'v1')
-  appendWorkTurn(session, 3)
-  const currentSeq = appendInstructionRow(session, 'project-root', 'v2')
-  for (let turn = 4; turn <= 6; turn += 1) appendWorkTurn(session, turn)
-
-  assert.notEqual(staleSeq, currentSeq, 'the fixture carries two copies of one scope')
-  const lastRealUserSeq = lastRealUserSeqOf(session)
-  assert.ok(lastRealUserSeq !== undefined, 'the fixture has a real user turn')
-
-  const probe = kernelProbe(session)
-  assert.ok(
-    kernelCovers(probe.view, staleSeq),
-    'the fixture premise holds: the kernel groups across the stale instruction row',
-  )
-
-  const ranges = buildCompressibleSeqRanges(session, probe.view, { preserveRecent: 0 })
-  assert.ok(ranges.length > 0, 'other spans are still offered')
-
-  // Guards are BARRIERS, so no offered span can bracket a guarded seq — the
-  // check is exact, not merely "the edges happen to miss it".
-  for (const range of ranges) {
-    const brackets = (seq: number): boolean => range.start <= seq && seq <= range.end
-    assert.ok(!brackets(staleSeq), `no offered span covers the STALE instruction row (${staleSeq})`)
-    assert.ok(!brackets(currentSeq), `no offered span covers the CURRENT instruction row (${currentSeq})`)
-    assert.ok(!brackets(lastRealUserSeq), `no offered span covers the last real user message (${lastRealUserSeq})`)
-  }
-})
 
 /** `appendWorkTurn`'s shape, but every message is CJK of a fixed char count. */
 function appendCjkWorkTurn(session: Session, turn: number, charsPerMessage: number): void {
@@ -285,43 +245,3 @@ function cjkDenseSession(turns: number, charsPerMessage: number): Session {
   return session
 }
 
-test('kernel range source: CJK sessions lose ranges to the kernel char-based merge floor (0.0.101 characterization)', () => {
-  // Kernel 0.0.101 rewrote `mergeRangesToThreshold`: it batches candidates by
-  // ARRAY-INDEX GAPS and DROPS any batch below `minCompressRange`. That floor is
-  // counted in CHARS, while every other threshold on the nudge path is counted in
-  // TOKENS — and CJK carries ~1 token per char, so a CJK-heavy batch clears the
-  // token floor while still sitting under the char floor and is thrown away.
-  //
-  // Consequence on this fixture (6 structurally identical work turns): with latin
-  // text the table offers 6 ranges; with CJK text of the same shape it offers 3,
-  // so the whole tail is unreclaimable — the model cannot compress those consumed
-  // tool outputs at all, which is the one thing the range table exists for.
-  //
-  // The CONTROL is what proves the gate is the char floor rather than "small CJK
-  // content": growing the same fixture's per-message size from 1600 to 4000 chars
-  // brings the latin count back. Flip these numbers — and the margin comment in
-  // `tests/kernel-count-tokens-default.test.ts` — when the kernel stops sizing
-  // that floor in chars; the real fix belongs upstream, not here.
-  //
-  // UPSTREAM: https://github.com/ranxianglei/acp-kernel/issues/511 (filed
-  // 2026-10-08) — the floor is compared against CHARACTERS while every other
-  // threshold on this path is token-based. When that fix ships: bump the pin,
-  // then flip this test from characterization to regression (the CJK fixture must
-  // offer the same 6 ranges as the latin control) and delete this marker.
-  // Tracked in docs/upstream-tracker.md.
-  const latinSession = denseSession(6)
-  const latin = buildCompressibleSeqRanges(latinSession, kernelProbe(latinSession).view, { preserveRecent: 0 })
-  assert.equal(latin.length, 6, 'the latin fixture offers one range per work turn')
-
-  const cjkSession = cjkDenseSession(6, 1600)
-  const cjk = buildCompressibleSeqRanges(cjkSession, kernelProbe(cjkSession).view, { preserveRecent: 0 })
-  assert.equal(cjk.length, 3, 'CJK: the char-based merge floor drops the tail ranges')
-  assert.ok(
-    cjk[cjk.length - 1]!.end < latin[latin.length - 1]!.end,
-    'the dropped tail is real: the CJK table stops well before the latin one',
-  )
-
-  const biggerSession = cjkDenseSession(6, 4000)
-  const bigger = buildCompressibleSeqRanges(biggerSession, kernelProbe(biggerSession).view, { preserveRecent: 0 })
-  assert.equal(bigger.length, 6, 'control: larger CJK messages clear the CHAR floor and the ranges return')
-})

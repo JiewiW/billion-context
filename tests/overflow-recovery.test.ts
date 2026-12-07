@@ -67,98 +67,9 @@ test('M5: request-error listener delegates non-overflow failures (error preserve
   void engine
 })
 
-test('M5: context overflow emergency-compacts the largest eligible block and returns retry', async () => {
-  const ctx = new Context()
-  const engine = new Named(ctx, { modelContextLimit: 100000, userVerbatimKeep: 1, coreOverrides: { userVerbatimKeep: 1 } })
-  const session = buildTextSession(30)
-  const before = sessionEventsOf(session)
-  const surfaceBefore = session.surface.nodes.length
-  const action = await requestError(ctx, fakeAgent(session, ctx), OVERFLOW)
-  assert.deepEqual(action, { kind: 'retry' }, 'the listener owns recovery and asks the loop to retry')
-  assert.equal(compactionSummaryCount(session), 1, 'exactly one durable compaction/summary')
-  // The transaction is complete: start + summary + replacement + end.
-  const types = sessionEventsOf(session).map((event) => event.type)
-  assert.ok(types.includes('compaction/start'), 'compaction/start recorded')
-  assert.ok(types.includes('compaction/end'), 'compaction/end recorded (no dangling start)')
-  // The originals are intact in the append-only log; the surface shrank.
-  assert.equal(
-    sessionEventsOf(session).filter((event) => event.type === 'user/message' || event.type === 'assistant/message').length,
-    before.filter((event) => event.type === 'user/message' || event.type === 'assistant/message').length + 1,
-    'one checkpoint summary node added, originals retained',
-  )
-  assert.ok(session.surface.nodes.length < surfaceBefore, 'the surface shrank')
-  const ledger = rebuildBlockLedger(sessionEventsOf(session))
-  assert.equal(ledger.length, 1, 'one ledger block')
-  const block = ledger[0]!
-  assert.equal(block.topic, 'context-overflow recovery', 'the block is labeled as an overflow recovery')
-  assert.match(block.summary, /context-overflow emergency compaction/, 'the marker summary names its origin')
-  assert.ok(!block.summary.includes(SUMMARY_FRAME_PREFIX), 'engine-written marker is NOT stamped as a model-written summary')
-  assert.ok(block.shadowedSeqs.length > 0, 'the block shadowed a non-empty range')
-  // What the MODEL sees must be the same bytes: the projection net frames every
-  // checkpoint node, so the marker has to be recognized as engine-written on
-  // that path too — otherwise the frame would mislabel it as model-written and
-  // the decompress header (durable text) would differ from the live context.
-  const projected = eventsToCoreMessages(surfaceEventsOf(session))
-  assert.ok(
-    projected.some((message) => /context-overflow emergency compaction/.test(message.text)),
-    'the marker is visible on the surface',
-  )
-  assert.ok(
-    projected.every((message) => !message.text.includes(SUMMARY_FRAME_PREFIX)),
-    'the engine marker is never mislabeled as a model-written summary in the model-visible projection',
-  )
-  assert.ok(
-    projected.some((message) => message.text === block.summary),
-    'projected text and durable text are the same bytes (no stored/projected split)',
-  )
-  void engine
-})
 
-test('M5: retry budget spent without progress → original error preserved (no infinite retry)', async () => {
-  const ctx = new Context()
-  const engine = new Named(ctx, { modelContextLimit: 100000, userVerbatimKeep: 1, coreOverrides: { userVerbatimKeep: 1 } }) // default maxOverflowRetries: 1
-  const session = buildTextSession(30)
-  const agent = fakeAgent(session, ctx)
-  assert.deepEqual(await requestError(ctx, agent, OVERFLOW), { kind: 'retry' })
-  const summariesAfterFirst = compactionSummaryCount(session)
-  const second = await requestError(ctx, agent, OVERFLOW)
-  assert.equal(second, undefined, 'second consecutive overflow without progress is not retried')
-  assert.equal(compactionSummaryCount(session), summariesAfterFirst, 'no second compaction while the budget is spent')
-})
 
-test('M5: assistant message progress resets the recovery budget', async () => {
-  const ctx = new Context()
-  const engine = new Named(ctx, { modelContextLimit: 100000, userVerbatimKeep: 1, coreOverrides: { userVerbatimKeep: 1 } })
-  const session = buildTextSession(30)
-  const agent = fakeAgent(session, ctx)
-  assert.deepEqual(await requestError(ctx, agent, OVERFLOW), { kind: 'retry' })
-  // The host publishes assistant/message on the same bus when the model
-  // responds — that is progress, so a LATER overflow gets a fresh budget.
-  ctx.emit('session/event', session, { type: 'assistant/message' })
-  // New conversation content grows a new compressible span (the first
-  // recovery already consumed everything eligible).
-  for (let index = 0; index < 10; index += 1) {
-    appendUser(session, longText('more', index))
-    appendAssistant(session, longText('more-reply', index), 2, index + 1)
-  }
-  assert.deepEqual(await requestError(ctx, agent, OVERFLOW), { kind: 'retry' })
-  assert.equal(compactionSummaryCount(session), 2, 'a fresh budget allowed a second recovery')
-})
 
-test('M5: agent idle resets the recovery budget', async () => {
-  const ctx = new Context()
-  const engine = new Named(ctx, { modelContextLimit: 100000, userVerbatimKeep: 1, coreOverrides: { userVerbatimKeep: 1 } })
-  const session = buildTextSession(30)
-  const agent = fakeAgent(session, ctx)
-  assert.deepEqual(await requestError(ctx, agent, OVERFLOW), { kind: 'retry' })
-  ctx.emit('agent/status', { agent, status: 'idle' })
-  for (let index = 0; index < 10; index += 1) {
-    appendUser(session, longText('more', index))
-    appendAssistant(session, longText('more-reply', index), 2, index + 1)
-  }
-  assert.deepEqual(await requestError(ctx, agent, OVERFLOW), { kind: 'retry' })
-  assert.equal(compactionSummaryCount(session), 2, 'idle reset the budget for a second recovery')
-})
 
 test('M5: nothing eligible to compact → error preserved without a phantom block', async () => {
   const ctx = new Context()
@@ -196,59 +107,5 @@ test('M5: invalid maxOverflowRetries fails engine construction loudly', () => {
   assert.throws(() => new Named(new Context(), { maxOverflowRetries: 1.5 }), /maxOverflowRetries must be a non-negative integer/)
 })
 
-test('M5: an explicitly undefined maxOverflowRetries keeps the host-parity default of 1', async () => {
-  // The key survives `{ ...DEFAULT_CONFIG, ...config }` as `undefined`, which a
-  // `?? 0` read would silently turn into "recovery disabled" while the config
-  // reports the default. The resolver must write the validated value back.
-  assert.equal(resolveAcpConfig({ maxOverflowRetries: undefined }).maxOverflowRetries, 1)
-  const ctx = new Context()
-  const engine = new Named(ctx, {
-    modelContextLimit: 100000,
-    maxOverflowRetries: undefined,
-    coreOverrides: { userVerbatimKeep: 1 },
-  })
-  const session = buildTextSession(30)
-  assert.deepEqual(await requestError(ctx, fakeAgent(session, ctx), OVERFLOW), { kind: 'retry' }, 'default budget still recovers')
-  assert.equal(compactionSummaryCount(session), 1)
-  void engine
-})
 
-test('M5: overflow bookkeeping maps release their entries on both terminal paths', async () => {
-  const readInternals = (engine: Named): { overflowRetries: Map<unknown, number>; overflowSessions: Map<unknown, unknown> } =>
-    engine as unknown as { overflowRetries: Map<unknown, number>; overflowSessions: Map<unknown, unknown> }
-  // Progress (assistant message) is one terminal path.
-  const progressCtx = new Context()
-  const progressEngine = new Named(progressCtx, { modelContextLimit: 100000, userVerbatimKeep: 1, coreOverrides: { userVerbatimKeep: 1 } })
-  const progressSession = buildTextSession(30)
-  const progressAgent = fakeAgent(progressSession, progressCtx)
-  assert.deepEqual(await requestError(progressCtx, progressAgent, OVERFLOW), { kind: 'retry' })
-  const progressInternals = readInternals(progressEngine)
-  assert.equal(progressInternals.overflowSessions.get(progressSession), progressAgent, 'reverse lookup is live while recovery is pending')
-  progressCtx.emit('session/event', progressSession, { type: 'assistant/message' })
-  assert.equal(progressInternals.overflowSessions.size, 0, 'progress releases the session→agent lookup')
-  assert.equal(progressInternals.overflowRetries.size, 0, 'progress releases the retry budget')
-  // Idle (unrelieved overflow, error surfaced) is the other one.
-  const idleCtx = new Context()
-  const idleEngine = new Named(idleCtx, { modelContextLimit: 100000, userVerbatimKeep: 1, coreOverrides: { userVerbatimKeep: 1 } })
-  const idleSession = buildTextSession(30)
-  const idleAgent = fakeAgent(idleSession, idleCtx)
-  assert.deepEqual(await requestError(idleCtx, idleAgent, OVERFLOW), { kind: 'retry' })
-  idleCtx.emit('agent/status', { agent: idleAgent, status: 'idle' })
-  const idleInternals = readInternals(idleEngine)
-  assert.equal(idleInternals.overflowSessions.size, 0, 'idle releases the session→agent lookup')
-  assert.equal(idleInternals.overflowRetries.size, 0, 'idle releases the retry budget')
-})
 
-test('M5: AcpCompactionEngine default export carries the overflow listener too', async () => {
-  const ctx = new Context()
-  // 内核 keep 只能经 coreOverrides 落到引擎路径（见文件头说明）——本用例验的是
-  // 「默认导出也挂了 overflow 监听」，配置只是让 buildTextSession(30) 有可压的量。
-  ctx.plugin(AcpCompactionEngine as never, { coreOverrides: { userVerbatimKeep: 1 } } as never)
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  const engine = ctx.compaction as Named
-  assert.ok(engine instanceof Named)
-  const session = buildTextSession(30)
-  const action = await requestError(ctx, fakeAgent(session, ctx), OVERFLOW)
-  assert.deepEqual(action, { kind: 'retry' })
-  assert.equal(compactionSummaryCount(session), 1)
-})

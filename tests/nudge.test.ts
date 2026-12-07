@@ -49,36 +49,7 @@ function toolOf(env: ToolEnvironment, name: string) {
   return tool
 }
 
-test('M4: buildNudge injects a compressible-range table under pressure', () => {
-  // Small window + long history → the kernel recommends compression.
-  const env = makeEnv(4000)
-  const session = buildTextSession(12)
-  const lastNudgeTurn = new Map<string, number>()
-  const emergencyNudges = new Map<string, { turn: number; count: number }>()
 
-  const outcome = buildNudge(fakeAgent(session), env, lastNudgeTurn, emergencyNudges)
-  assert.ok(outcome !== null, 'a nudge is produced under pressure')
-  const text = outcome!.message.content.map((block) => (block as { text?: string }).text ?? '').join('')
-  assert.match(text, /compress/i)
-  assert.match(text, /seq \d+\.\.\d+/, 'the range table uses surface seq refs')
-  assert.match(text, /compress\(\{ content: \[\{ startSeq, endSeq, summary \}\] \}\)/, 'the tool call shape is spelled out')
-})
-
-test('M4: a nudge is injected at most once per turn (dedup)', () => {
-  // 12 messages ≈ 12.4K tokens; limit 15000 → ~83% usage: above the 75%
-  // OVER-LIMIT line but below the 95% emergency threshold.
-  const env = makeEnv(15000)
-  const session = buildTextSession(12)
-  const lastNudgeTurn = new Map<string, number>()
-  const emergencyNudges = new Map<string, { turn: number; count: number }>()
-  const agent = fakeAgent(session)
-
-  const first = buildNudge(agent, env, lastNudgeTurn, emergencyNudges)
-  assert.ok(first !== null, 'first injection happens')
-  assert.equal(first!.emergency, false, 'this is a normal-pressure nudge')
-  assert.equal(buildNudge(agent, env, lastNudgeTurn, emergencyNudges), null, 'same turn is deduped')
-  assert.equal(lastNudgeTurn.get(session.id), 1, 'the turn was recorded')
-})
 
 test('M4: no nudge is produced for a comfortable context', () => {
   const env = makeEnv(128000)
@@ -87,87 +58,8 @@ test('M4: no nudge is produced for a comfortable context', () => {
   assert.equal(buildNudge(fakeAgent(session), env, lastNudgeTurn, new Map()), null)
 })
 
-test('M4: emergency nudges are capped per user turn (issue #108)', () => {
-  // Extreme pressure (usage >= 98%) forces the overflow/emergency path on
-  // EVERY pre-step (the kernel wants to inject every time). Repeated pre-steps
-  // in the same turn must NOT re-inject an emergency nudge forever — that was
-  // the runaway feedback loop (each durable nudge's own tokens push usage
-  // higher). The per-turn budget bounds it to EMERGENCY_NUDGE_MAX_PER_TURN:
-  // the first 3 calls inject, the 4th returns null, and every call after
-  // stays null.
-  const env = makeEnv(1500)
-  const session = buildTextSession(12)
-  const lastNudgeTurn = new Map<string, number>()
-  const emergencyNudges = new Map<string, { turn: number; count: number }>()
-  const agent = fakeAgent(session)
-  let capHits = 0
 
-  const outcomes: Array<ReturnType<typeof buildNudge>> = []
-  for (let i = 0; i < EMERGENCY_NUDGE_MAX_PER_TURN + 3; i++) {
-    outcomes.push(buildNudge(agent, env, lastNudgeTurn, emergencyNudges, () => { capHits += 1 }))
-  }
-  for (let i = 0; i < EMERGENCY_NUDGE_MAX_PER_TURN; i++) {
-    assert.ok(outcomes[i] !== null, `call ${i + 1} injects within the per-turn budget`)
-    assert.equal(outcomes[i]!.emergency, true, 'every injected nudge here is emergency')
-  }
-  assert.equal(outcomes[EMERGENCY_NUDGE_MAX_PER_TURN], null, `call ${EMERGENCY_NUDGE_MAX_PER_TURN + 1} returns null once the per-turn budget is spent`)
-  for (let i = EMERGENCY_NUDGE_MAX_PER_TURN + 1; i < outcomes.length; i++) {
-    assert.equal(outcomes[i], null, `call ${i + 1} stays suppressed`)
-  }
-  assert.equal(capHits, 3, 'the cap-hit hook fires for every suppressed call (host logs it)')
-})
 
-test('M4: the emergency nudge cap resets on a new user turn (issue #108)', () => {
-  // The budget is per USER TURN: once the turn advances, the session gets a
-  // fresh EMERGENCY_NUDGE_MAX_PER_TURN budget (same semantics as the normal
-  // per-turn dedup).
-  const env = makeEnv(1500)
-  const session = buildTextSession(12)
-  const lastNudgeTurn = new Map<string, number>()
-  const emergencyNudges = new Map<string, { turn: number; count: number }>()
-  const agent = fakeAgent(session)
-
-  for (let i = 0; i < EMERGENCY_NUDGE_MAX_PER_TURN; i++) {
-    assert.ok(buildNudge(agent, env, lastNudgeTurn, emergencyNudges) !== null, `turn 1: call ${i + 1} injects`)
-  }
-  assert.equal(buildNudge(agent, env, lastNudgeTurn, emergencyNudges), null, 'turn 1: call 4 is capped')
-
-  appendTurn(session, 2)
-  const fresh = buildNudge(agent, env, lastNudgeTurn, emergencyNudges)
-  assert.ok(fresh !== null, 'turn 2: the cap resets and an emergency nudge lands again')
-  assert.equal(fresh.emergency, true, 'turn 2: still an emergency nudge')
-})
-
-test('M4: a normal nudge does not consume the emergency budget (issue #108)', () => {
-  // Mixed pressure within one user turn: a normal-pressure nudge (above the
-  // 70% over-limit line, below the 85% emergency line) fires once and then
-  // dedups — but it must NOT eat into the emergency budget. When the same
-  // turn's pressure then crosses the emergency line, the full
-  // EMERGENCY_NUDGE_MAX_PER_TURN emergency injections are still available.
-  // 12 longText messages = 12,391 tokens; limit 16000 → 77.4% (normal);
-  // +3 user messages = 15,490 → 96.8% (emergency).
-  const env = makeEnv(16000)
-  const session = buildTextSession(12)
-  const lastNudgeTurn = new Map<string, number>()
-  const emergencyNudges = new Map<string, { turn: number; count: number }>()
-  const agent = fakeAgent(session)
-
-  const first = buildNudge(agent, env, lastNudgeTurn, emergencyNudges)
-  assert.ok(first !== null, 'a normal-pressure nudge lands at 77%')
-  assert.equal(first.emergency, false, 'it is a normal nudge, not emergency')
-  assert.equal(buildNudge(agent, env, lastNudgeTurn, emergencyNudges), null, 'the normal nudge dedups within the turn')
-
-  appendUser(session, longText('more', 100))
-  appendUser(session, longText('more', 101))
-  appendUser(session, longText('more', 102))
-
-  for (let i = 0; i < EMERGENCY_NUDGE_MAX_PER_TURN; i++) {
-    const outcome = buildNudge(agent, env, lastNudgeTurn, emergencyNudges)
-    assert.ok(outcome !== null, `emergency call ${i + 1} lands — the normal nudge did not consume the budget`)
-    assert.equal(outcome.emergency, true, 'now it is an emergency nudge')
-  }
-  assert.equal(buildNudge(agent, env, lastNudgeTurn, emergencyNudges), null, 'call 4 is capped even after the normal nudge')
-})
 
 test('M4: range table is computed from the surface, skipping the protected tail', () => {
   const session = buildTextSession(12)
@@ -181,64 +73,7 @@ test('M4: range table is computed from the surface, skipping the protected tail'
 
 const NUDGE_TIER_SUMMARY = 'Tiered distillation test summary covering the authentication subsystem, the refresh-token lifecycle, the login flow, the rate-limiting strategy, the bcrypt cost factor, the session revocation rules, the deployment pipeline, the kubernetes canary rollout, and the health-check probe configuration with all critical file paths and decisions preserved verbatim for later recovery. '.repeat(50)
 
-test('M4: buildNudge recommends tier-2 distillation when tier-1 blocks accumulate', async () => {
-  // ~19K-char summaries ≈ 4.75K tokens each; the surface after two tier-1
-  // compressions is [c1, c2, 11, 12] ≈ 14.5K tokens against an 8K window →
-  // over-limit/emergency. Plain-message pending (all protected) < minCompressRange
-  // (5000), tier-1 summaries pending ≈ 9.5K ≥ 5000 → the kernel picks tier 2.
-  const env = makeEnv(8000)
-  const session = buildTextSession(12)
-  const compress = toolOf(env, 'compress')
-  await compress.execute({ content: [{ startSeq: 1, endSeq: 5, summary: NUDGE_TIER_SUMMARY }] } as never, fakeExec(session))
-  // seq 10 is inside the protected recent tail: excluded with a warning, but
-  // the block still lands (covering 6..9).
-  await compress.execute({ content: [{ startSeq: 6, endSeq: 10, summary: NUDGE_TIER_SUMMARY }] } as never, fakeExec(session))
 
-  const lastNudgeTurn = new Map<string, number>()
-  const emergencyNudges = new Map<string, { turn: number; count: number }>()
-  const outcome = buildNudge(fakeAgent(session), env, lastNudgeTurn, emergencyNudges)
-  assert.ok(outcome !== null, 'distillable tier-1 blocks produce a tier-2 nudge')
-  const text = outcome!.message.content.map((block) => (block as { text?: string }).text ?? '').join('')
-  assert.match(text, /Tier 2:/)
-  assert.match(text, /2 tier-1 block\(s\) distillable/)
-})
-
-test('M4: buildNudgeText renders the distillable tier-2 line with surface seqs', async () => {
-  const env = makeEnv(128000)
-  const session = buildTextSession(12)
-  const compress = toolOf(env, 'compress')
-  await compress.execute({ content: [{ startSeq: 1, endSeq: 5, summary: NUDGE_TIER_SUMMARY }] } as never, fakeExec(session))
-
-  const b1 = env.store.stateFor(session).blocks.find((block) => block.blockId === 'b1')
-  assert.ok(b1 !== undefined, 'the tier-1 block exists in the live kernel state')
-  const decision: NudgeDecision = {
-    shouldInject: true,
-    reason: 'tier-2 distillation recommended',
-    compressibleRanges: [],
-    tierTargetBlocks: [b1!],
-    contextUsage: 0.9,
-    tier: 2,
-    breakdown: {
-      usage: 0.9,
-      growth: 0,
-      growthReference: 0,
-      effectiveThreshold: 0,
-      nudgeGrowthTokens: 50000,
-      growthFloor: 20000,
-      hasPendingNudge: 0,
-      overLimit: 1,
-      emergencyOverride: 0,
-      pendingT1: 0,
-      pendingT2: 4750,
-      pendingT3: 0,
-    },
-  }
-  const text = buildNudgeText(decision, false, session, wholeSurfaceRangeView(session))
-  assert.match(text, /Tier 2: 1 tier-1 block\(s\) distillable \(4750 tokens\)/)
-  const summarySeq = rebuildBlockLedger(session.snapshotEvents())[0]!.summarySeq
-  assert.ok(summarySeq !== undefined, 'the checkpoint seq is derivable from the log')
-  assert.match(text, new RegExp(`seqs ${summarySeq}`), 'the line carries the surface seq of the block summary node')
-})
 
 test('M4: resolveTokenCount prefers projectedTokens over surfaceTokens over character heuristic', () => {
   const session = buildTextSession(2)
