@@ -4011,7 +4011,12 @@ function buildCompressibleRanges(messages, state, config, protectedZoneRefs, cou
   for (const msg of messages) {
     msgIndex++;
     const ref = state.messageRefs.byRaw[msg.id];
-    if (!ref || ref === "BLOCKED") continue;
+    if (ref === "BLOCKED") {
+      skipSinceCompressible = true;
+      skipSinceProtected = true;
+      continue;
+    }
+    if (!ref) continue;
     if (isSyntheticOrPruned(msg, covered)) {
       skipSinceCompressible = true;
       skipSinceProtected = true;
@@ -4208,6 +4213,28 @@ function runPipeline(nodes, initial, ctx) {
     io = node.run(io, ctx);
   }
   return io;
+}
+function compressibleRunsAround(ids, protectedIds, refByRaw) {
+  const runs = [];
+  let current = [];
+  const flush = () => {
+    if (current.length === 0) return;
+    const startRef = refByRaw[current[0]];
+    const endRef = refByRaw[current[current.length - 1]];
+    if (startRef !== void 0 && endRef !== void 0) {
+      runs.push({ startRef, endRef });
+    }
+    current = [];
+  };
+  for (const id of ids) {
+    if (protectedIds.has(id)) {
+      flush();
+      continue;
+    }
+    current.push(id);
+  }
+  flush();
+  return runs;
 }
 function rangeError(spec, message) {
   return `range ${spec.startRef}..${spec.endRef}: ${message}`;
@@ -5113,10 +5140,16 @@ function applySingleRange(input) {
   );
   if (hitProtectedUserIds.length > 0) {
     const keep = input.config.userVerbatimKeep ?? 0;
+    const runs = compressibleRunsAround(
+      rangeMessageIds,
+      protectedUserIds,
+      input.state.messageRefs.byRaw
+    );
+    const hint = runs.length === 0 ? "Every message in this range is protected \u2014 pick a range that contains at least one non-user message, or set userVerbatimKeep to a positive count to release older user messages into compression." : `Compress the remaining part(s) instead: ${runs.map((run) => `${run.startRef}..${run.endRef}`).join(", ")} \u2014 each is a contiguous run with no protected message inside.`;
     throw new Error(
       `Cannot compress user message(s) ${hitProtectedUserIds.join(
         ", "
-      )}: protected verbatim (userVerbatimKeep=${keep}; 0 = every user message). Narrow the range to exclude them, or set userVerbatimKeep to a positive count to release older user messages into compression.`
+      )}: protected verbatim (userVerbatimKeep=${keep}; 0 = every user message). A compression range replaces its whole span, so excluding them would drop them from the visible context without recording them in the new block. ${hint}`
     );
   }
   let compressedTokens = 0;
@@ -6017,12 +6050,13 @@ function collectVisible(messages, state, countTokens) {
         isTool,
         index,
         isUser: message.role === "user",
-        gapBefore: pendingGap
+        gapBefore: pendingGap,
+        blocked: ref === BLOCKED_REF
       });
       pendingGap = false;
       return;
     }
-    if (ref !== BLOCKED_REF && tokens > 0) pendingGap = true;
+    if (tokens > 0) pendingGap = true;
   });
   return { visible, summaryTokens };
 }
@@ -6189,7 +6223,8 @@ function renderUncompressedRanges(visible, sort, limit) {
     return best;
   };
   const merged = [];
-  for (const group of segmentGroups(visible)) {
+  const compressible = visible.filter((m) => !m.blocked);
+  for (const group of segmentGroups(compressible)) {
     const first = group[0];
     const r = {
       startRef: first.ref,
