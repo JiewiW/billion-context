@@ -21,6 +21,7 @@ import { CompactionId, compactCheckpointSource, toolPairingBalancedAfter, toolPa
 import { createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm'
 import { BLOCKED_REF, defaultCountTokens } from 'acp-kernel'
 import {
+  ambientTurnOfText,
   classifySurfaceEvent,
   checkpointCompactionIdOf,
   extractEventText,
@@ -28,6 +29,7 @@ import {
   mediaBlocksOfEvent,
   extractText,
   isAgentInstructionsRow,
+  isAmbientRow,
   isCheckpointNode,
   isRealUserTurn,
   isSkillCatalogRow,
@@ -1185,7 +1187,46 @@ export function guardedSurfaceSeqsOf(session: Session): Set<number> {
       break
     }
   }
+  const ambient = ambientGuardSeqOf(session)
+  if (ambient !== null) guarded.add(ambient)
   return guarded
+}
+
+/**
+ * The ONE host-state frame that must survive compression: the newest
+ * `[ACP-STATE]` row belonging to the CURRENT open turn, or null.
+ *
+ * Why exactly one, and why only inside an open turn (docs/…state-injection):
+ * the frame is rebuilt from live host state at the start of every turn, so the
+ * newest copy is the only one whose content is not stale — and it is stale the
+ * moment the turn ends, when the next turn's copy supersedes it. Guarding older
+ * copies would pin rows the model can already replace; guarding outside a turn
+ * would pin a row nothing refreshes. Both directions are therefore deliberate,
+ * not conservative.
+ *
+ * `findOpenTurn` returns null between turns (the common case) and ALSO when a
+ * turn never closed (crash, hard kill). The second case is why the turn number
+ * embedded in the frame is preferred over log adjacency: a stale open turn must
+ * not keep guarding a frame from a turn that has since been superseded. When the
+ * embedded ordinal disagrees with the log, the log wins and NOTHING is guarded —
+ * fail-open toward compressibility, because a wrongly-guarded row blocks the
+ * model's cleanup while a wrongly-compressible row is merely re-injected.
+ */
+export function ambientGuardSeqOf(session: Session): number | null {
+  const openTurn = findOpenTurn(sessionEventsOf(session))
+  if (openTurn === null) return null
+  const nodes = session.surface.nodes
+  for (let index = nodes.length - 1; index >= 0; index -= 1) {
+    const seq = nodes[index]!
+    const event = eventAtOf(session, seq)
+    if (event === undefined || !isAmbientRow(event)) continue
+    const embedded = ambientTurnOfText(extractEventText(event))
+    // No embedded ordinal: the engine always writes one, so an unreadable row is
+    // either legacy or hand-built — do not let it win protection.
+    if (embedded === null || embedded !== openTurn) return null
+    return seq
+  }
+  return null
 }
 
 /**
@@ -1274,6 +1315,14 @@ function protectedSurfaceSeqs(session: Session, preserve: number): Set<number> {
   // out of every offered range even if its shape recognition regresses.
   const newestCatalog = newestSkillCatalogSeqOf(session)
   if (newestCatalog !== null) protectedSeqs.add(newestCatalog)
+  // The live host-state frame of the open turn. This MUST mirror
+  // `guardedSurfaceSeqsOf`: the two sets serve different consumers — that one is
+  // the compress hard-reject, this one is the range-table geometry — and letting
+  // them disagree produces the worst state this engine can reach: the model is
+  // shown a range, submits it, and is refused (the bug shape recorded for the
+  // instruction barrier). One shared accessor keeps them in step by construction.
+  const ambient = ambientGuardSeqOf(session)
+  if (ambient !== null) protectedSeqs.add(ambient)
   return protectedSeqs
 }
 

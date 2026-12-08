@@ -113,6 +113,33 @@ export declare function buildToolCallIndex(events: readonly SessionEvent[]): Rea
  * safety net for legacy blocks written before the feature.
  */
 export declare const SUMMARY_FRAME_PREFIX = "[Model-written summary \u2014 not user words; re-verify any obligations before relying on them]";
+/**
+ * Host-state frame marker. Rows the engine injects from a live host data source
+ * (today: the background-job ledger) carry this prefix and are REBUILT EVERY
+ * TURN, so their content is stale by construction one turn later. Three
+ * consequences, all enforced elsewhere by reference to this ONE literal:
+ *  - the marker is written by the ENGINE, never by a host adapter: it is the
+ *    only handle compression validation has for recognising such a row, so a
+ *    host that spelled it itself could smuggle non-transient text past the gate;
+ *  - a summary must never carry it (src/tools.ts rejects such a compress call
+ *    BEFORE the kernel is asked, and the system prompt states the rule);
+ *  - only the newest copy inside the open turn is guarded; older copies are
+ *    ordinary metadata and fold like any other engine row.
+ * Placement is `[ACP-STATE] turn=<n>` so a row can be matched to the turn that
+ * produced it without trusting log adjacency (a turn whose `turn/end` never
+ * landed leaves `findOpenTurn` naming a stale turn — see src/region.ts).
+ */
+export declare const AMBIENT_FRAME_PREFIX = "[ACP-STATE]";
+/** The `turn=<n>` ordinal an ambient frame embeds, or null when absent. */
+export declare function ambientTurnOfText(text: string): number | null;
+/**
+ * True for a host-state frame row: engine-authored (`plugin:billion-context`,
+ * classified `metadata`, so it never wins user-turn protection and never reads
+ * as the user speaking) AND carrying the marker. Both conditions matter: the
+ * same plugin name also stamps compress-pair replacement stubs, which are NOT
+ * state frames and must keep folding unconditionally.
+ */
+export declare function isAmbientRow(event: SessionEvent): boolean;
 export declare function withSummaryFramePrefix(text: string): string;
 /**
  * The lead-in of a summary the ENGINE writes itself — today only the

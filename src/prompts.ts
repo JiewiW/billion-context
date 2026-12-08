@@ -250,7 +250,9 @@ Tiered compression: each compressed block appears on the surface as one summary 
 
 {tier3CondenseRules}
 
-When you write a summary, it becomes the ONLY record of that range: keep file paths, signatures, exact values, decisions, and error strings verbatim so a later reader (or you, after decompress) can continue without the original. A mid-task compression must also hand off STATE, not just facts: where you are in the task and what remains (open TODOs), which approaches you already ruled out (dead ends), and which intermediate artifacts are already done and where they live — so the next step continues instead of re-running work you already did. Never reuse historical seqs — the surface moves as messages land and compress; verify with acp_status.`,
+When you write a summary, it becomes the ONLY record of that range: keep file paths, signatures, exact values, decisions, and error strings verbatim so a later reader (or you, after decompress) can continue without the original. A mid-task compression must also hand off STATE, not just facts: where you are in the task and what remains (open TODOs), which approaches you already ruled out (dead ends), and which intermediate artifacts are already done and where they live — so the next step continues instead of re-running work you already did. Never reuse historical seqs — the surface moves as messages land and compress; verify with acp_status.
+
+Host state frames marked [ACP-STATE] are transient and rebuilt every turn: their content describes the host's live state at the moment of injection and is stale the moment the next turn begins. Never copy their content into a summary, and never treat their content as durable fact — omit them entirely when the summarized range contains one. A summary that contains [ACP-STATE] is rejected outright, because a frozen frame would make a dead turn the only record of that range.`,
 }
 
 /** 模块级默认缓存:默认参/兜底直接引用,避免每次调用重跑校验。 */

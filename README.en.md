@@ -2,9 +2,9 @@
 
 [English](./README.en.md) | [中文](./README.md)
 
-> **📌 Scope: a DSH / ACP-tailored fork**
-> This repository is forked from **[ranxianglei/billion-context](https://github.com/ranxianglei/billion-context)** (MIT). It follows upstream while adding DSH / ACP-specific tuning: quote-fidelity gating, user-verbatim preservation, and T1/T2/T3 layered compression. Upstream is the **unified official version**, natively supporting the DeepSeek Harness (one implementation covers pi / OpenCode / Claude Code and 20+ other hosts); for general use, prefer upstream.
-> This fork publishes its own v0.2.x line — it neither replaces nor affects upstream.
+> **📌 Scope: a standalone ACP plugin for the DeepSeek Harness**
+> This is **billion-context** — a compaction backend plugin that brings Active Context Pruning (ACP: the model decides *when* and *what* to compress) to the DeepSeek Harness. It is tuned for DSH's durable-surface model: quote-fidelity gating, user-verbatim preservation, and T1/T2/T3 layered compression. It ships and is maintained on its own release line.
+> The codebase began as a fork of `ranxianglei/billion-context` in its early days. After many rounds of DSH-specific work the two have diverged significantly, and this is now maintained as a **standalone plugin** — fixes and evolution happen here, and it neither follows nor replaces any other implementation.
 
 > **⚠️ Beta notice — not for production use**
 > This project (**v0.2.31**) is a work-in-progress beta. The [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) itself is also in **public beta**. **Do not use either in engineering / production environments** — expect breaking changes and rough edges.
@@ -28,8 +28,8 @@ The model decides <em>when</em> and <em>what</em> to compress — not a hard lim
 
 <p align="center">
 <a href="https://www.npmjs.com/package/billion-context"><img src="https://img.shields.io/npm/v/billion-context.svg?style=flat-square" alt="npm"></a>
-<a href="https://github.com/Tyan66666/billion-context/blob/main/LICENSE"><img src="https://img.shields.io/npm/l/billion-context.svg?style=flat-square" alt="license"></a>
-<a href="https://github.com/Tyan66666/billion-context"><img src="https://img.shields.io/badge/GitHub-Tyan66666%2Fbillion--context--dsh-181717?style=flat-square&logo=github" alt="GitHub"></a>
+<a href="https://github.com/JiewiW/billion-context/blob/main/LICENSE"><img src="https://img.shields.io/npm/l/billion-context.svg?style=flat-square" alt="license"></a>
+<a href="https://github.com/JiewiW/billion-context"><img src="https://img.shields.io/badge/GitHub-JiewiW%2Fbillion--context--dsh-181717?style=flat-square&logo=github" alt="GitHub"></a>
 <a href="https://github.com/topics/dsh-plugin"><img src="https://img.shields.io/badge/topic-dsh--plugin-blue?style=flat-square" alt="dsh-plugin"></a>
 </p>
 
@@ -51,7 +51,7 @@ Unlike DSH's built-in auto-compaction (which replaces a range with an automatica
 - **Long tasks hold steady** — every step builds on the results before it; key conclusions stay usable and compound, so very long tasks actually finish
 - **Context stays lean** — every request rides on a small, distilled slice of context with only the key information; no bulk compression of large ranges, so details don't decay with it — and tokens stay low
 
-This is the DeepSeek Harness port of [billion-context-pi](https://github.com/ranxianglei/billion-context-pi) (the Pi coding-agent adapter): the compression core ([acp-kernel](https://github.com/ranxianglei/acp-kernel)) is reused verbatim, and the adapter layer was rewritten against DSH's durable-surface model — see [docs](https://github.com/Tyan66666/billion-context/tree/main/docs) for the verified mapping.
+This plugin brings ACP to the DeepSeek Harness: the compression core ([acp-kernel](https://github.com/ranxianglei/acp-kernel)) is reused verbatim as a pinned dependency, and the adapter layer is implemented independently against DSH's durable-surface model — see [docs](https://github.com/JiewiW/billion-context/tree/main/docs) for the verified mapping. The default-behavior design baseline comes from [billion-context-pi](https://github.com/ranxianglei/billion-context-pi) (the Pi coding-agent adapter).
 
 ## Install
 
@@ -102,7 +102,7 @@ This only installs the package into your project/global store; it does **not** t
 **Install from the git source (`github:` spec — the form the plugin store shows).** The prebuilt `dist/` artifacts are committed to this repository, so a git-source install also works out of the box — **no build step needed**, and pnpm 11's default build-script blocking (`allowBuilds`) never applies to this package:
 
 ```bash
-dsh plugin --profile web add github:Tyan66666/billion-context#v0.2.28
+dsh plugin --profile web add github:JiewiW/billion-context#v0.2.28
 ```
 
 Prefer a `#<tag>` ref to get artifacts identical to that npm release; without a ref you get the latest default-branch build. Only building the repo yourself (`npm run build`) requires approving build scripts. Background and trade-offs: [docs/git-source-install-design.md](docs/git-source-install-design.md) (issue #92).
@@ -225,20 +225,20 @@ A walkthrough of the ACP philosophy this project inherits — how active context
 
 - **Summary source framing**: every compaction summary is prefixed at write time with `[Model-written summary — not user words; re-verify any obligations before relying on them]` — written into BOTH the durable summary event and its checkpoint node (one identical text), with an idempotent projection-time safety net for legacy blocks. Purpose: stop the model from executing obligation-like sentences inside a summary as if they were the user's own words.
 - **Slim nudges**: the compression philosophy/rules sections are no longer repeated in every nudge body (they already live in the system prompt); a nudge carries only the trigger frame + context breakdown + range table. The template path (`config.prompts.nudge`) strips the same sections. Design background: [docs/injection-governance-design.md](docs/injection-governance-design.md).
-- **Not ported yet — `acp_rule` (persistent rules layer)**: upstream billion-context-pi ships a fifth model tool, `acp_rule` (opt-in via `"rules": true`), for recording short principle-level reminders mid-conversation that **survive compaction**. This port does not include it yet. **The kernel-side blocker is gone**: this repo's pin is now acp-kernel **0.0.101**, whose entry point exports the full rules API (`RULE_TOOL_NAME` / `addRule` / `removeRule` / `clearRules` / `formatRulesForPrompt` / `formatRulesList` / `resolveRuleLimits` from `dist/rules.js`), plus the `RuleRecord` / `RulesConfig` types and the `rules` / `nextRuleId` state fields — what remains is the porting work itself (fifth tool + `config.rules` wiring), not a missing kernel surface. Porting plan: [issue #189](https://github.com/Tyan66666/billion-context/issues/189) (docs fallback → pin bump → fifth tool wired through the kernel API). Workarounds until then: put standing agreements in AGENTS.md (injected instruction rows are barrier-protected and survive compression), or inject them statically via `config.prompts.systemPrompt` — neither supports registering, listing, or revoking rules mid-conversation.
+- **Not implemented yet — `acp_rule` (persistent rules layer)**: `billion-context-pi` ships a fifth model tool, `acp_rule` (opt-in via `"rules": true`), for recording short principle-level reminders mid-conversation that **survive compaction**. This plugin does not include it yet. **The kernel-side blocker is gone**: this repo's pin is now acp-kernel **0.0.101**, whose entry point exports the full rules API (`RULE_TOOL_NAME` / `addRule` / `removeRule` / `clearRules` / `formatRulesForPrompt` / `formatRulesList` / `resolveRuleLimits` from `dist/rules.js`), plus the `RuleRecord` / `RulesConfig` types and the `rules` / `nextRuleId` state fields — what remains is the porting work itself (fifth tool + `config.rules` wiring), not a missing kernel surface. Porting plan: [issue #189](https://github.com/JiewiW/billion-context/issues/189) (docs fallback → pin bump → fifth tool wired through the kernel API). Workarounds until then: put standing agreements in AGENTS.md (injected instruction rows are barrier-protected and survive compression), or inject them statically via `config.prompts.systemPrompt` — neither supports registering, listing, or revoking rules mid-conversation.
 
-## Upstream & credits
+## Dependencies & credits
 
-This project is a **port/derivation** and stands on the shoulders of the following upstream work — all MIT licensed. **Thank you** to [ranxianglei](https://github.com/ranxianglei) and the DeepSeek Harness team for building these projects and making them open source:
+This project stands on the shoulders of the following work — all MIT licensed. **Thank you** to [ranxianglei](https://github.com/ranxianglei) and the DeepSeek Harness team for building these projects and making them open source:
 
-| Upstream | Author | Role |
+| Project | Author | Role |
 |---|---|---|
-| **[billion-context-pi](https://github.com/ranxianglei/billion-context-pi)** | [ranxianglei](https://github.com/ranxianglei) | The Pi coding-agent adapter this project ports to DeepSeek Harness; source of the adapter design, tool semantics, and this project's default configuration |
-| **[acp-kernel](https://github.com/ranxianglei/acp-kernel)** | [ranxianglei](https://github.com/ranxianglei) | Framework-agnostic context-compression engine — reused **verbatim** (refs, blocks, tiers, nudge decisions, search, status) |
+| **[billion-context-pi](https://github.com/ranxianglei/billion-context-pi)** | [ranxianglei](https://github.com/ranxianglei) | Design source for the adapter, tool semantics, and this project's default configuration (the early codebase was forked from it) |
+| **[acp-kernel](https://github.com/ranxianglei/acp-kernel)** | [ranxianglei](https://github.com/ranxianglei) | Framework-agnostic context-compression engine — reused **verbatim as a pinned runtime dependency** (refs, blocks, tiers, nudge decisions, search, status) |
 | **[opencode-acp](https://github.com/ranxianglei/opencode-acp)** | [ranxianglei](https://github.com/ranxianglei) | Origin of the ACP ("model decides when and what to compress") design |
 | **[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)** | DeepSeek AI | The host platform this project extends (compaction capability seam, agent presets, durable session log) |
 
-This project reuses `acp-kernel`'s compression core and `billion-context-pi`'s default behavior unchanged; the DSH adapter layer (session-event projection, durable surface transaction, model tools, nudge, config) is original work in this repository. Upstream copyright and licenses remain with their respective authors; see [LICENSE](LICENSE) for this project's terms.
+This project's compression core comes from `acp-kernel` (a pinned dependency, inlined at build); its default-behavior baseline comes from `billion-context-pi`. The DSH adapter layer — session-event projection, durable surface transaction, model tools, nudge, config, host-state frames — is original work in this repository and is maintained here. Copyright and licenses for the projects above remain with their respective authors; see [LICENSE](LICENSE) for this project's terms.
 
 ## Configuration
 
@@ -293,14 +293,14 @@ After an extremely long session (tens of thousands of message-level events), a w
 ref capacity exhausted: cannot allocate beyond m99999
 ```
 
-This is the upstream [acp-kernel](https://github.com/ranxianglei/acp-kernel) 5-digit ref space (`m00001`–`m99999`) being exhausted by the CUMULATIVE number of messages ever seen — ref numbers are never reused within a session (#176's slot recycling was reverted by #191 because reused refs let stale tags in summary text silently point at another message; #191 established the invariant), so it is unrelated to current context size. Back then it was confirmed on kernel 0.0.29, on the version pinned here at the time (0.0.63) and on the then-latest npm release (0.0.98) — every line carried `const MAX_INDEX = 99999`. **Fixed in acp-kernel 0.0.101**: the constant measured `99999` → `9999999` across the two `dist/index.js` builds, and this repo pins it from v0.2.27 on — **upgrade to v0.2.27 or later and the cap is gone; existing sessions keep working**.
+This is the dependency [acp-kernel](https://github.com/ranxianglei/acp-kernel) 5-digit ref space (`m00001`–`m99999`) being exhausted by the CUMULATIVE number of messages ever seen — ref numbers are never reused within a session (#176's slot recycling was reverted by #191 because reused refs let stale tags in summary text silently point at another message; #191 established the invariant), so it is unrelated to current context size. Back then it was confirmed on kernel 0.0.29, on the version pinned here at the time (0.0.63) and on the then-latest npm release (0.0.98) — every line carried `const MAX_INDEX = 99999`. **Fixed in acp-kernel 0.0.101**: the constant measured `99999` → `9999999` across the two `dist/index.js` builds, and this repo pins it from v0.2.27 on — **upgrade to v0.2.27 or later and the cap is gone; existing sessions keep working**.
 
 **Neither compression nor a restart recovers it**: this plugin feeds the FULL LOG (including everything shadowed by summaries) to the kernel on every turn (T2/T3 distillation requires the complete log, not just the visible surface — see the comment on `allLogMessages` at src/messages.ts:315), and the FIRST node of the kernel pipeline is `assign-refs`, which numbers every message in that log before any compression decision. So:
 
 - **compression cannot help**: the throw happens before any compression decision, and the `compress` tool itself goes through the same path;
 - **restarting dsh cannot help either**: kernel state is pure in-memory and never persisted, so after a restart the very first turn must renumber the ENTIRE log from scratch — if the log already holds more than ~100k message-level events, it hits the cap again immediately.
 
-On kernels before 0.0.101, **"a log above ~100k message-level events = the session is permanently unusable under ACP" was a hard wall** for this plugin. The proper fix is widening the ref space from 5 to 7 digits: requested in [acp-kernel#483](https://github.com/ranxianglei/acp-kernel/issues/483) and released in **0.0.101** (tracked in [docs/upstream-tracker.md](docs/upstream-tracker.md); issue [#187](https://github.com/Tyan66666/billion-context/issues/187) is now resolved).
+On kernels before 0.0.101, **"a log above ~100k message-level events = the session is permanently unusable under ACP" was a hard wall** for this plugin. The proper fix is widening the ref space from 5 to 7 digits: requested in [acp-kernel#483](https://github.com/ranxianglei/acp-kernel/issues/483) and released in **0.0.101** (tracked in [docs/upstream-tracker.md](docs/upstream-tracker.md); issue [#187](https://github.com/JiewiW/billion-context/issues/187) is now resolved).
 
 **What to do**:
 

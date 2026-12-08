@@ -38,7 +38,7 @@ import {
 import { createCore, setDocCacheCap, type CompressionCore } from 'acp-kernel'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session } from '@deepseek-ai/dsh-session'
-import { CONTEXT_WINDOW_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
+import { CONTEXT_WINDOW_EXCEEDED_CODE, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { DEFAULT_SESSION_CACHE_LIMIT, LruMap } from './lru.ts'
 import { AcpStateStore } from './state.ts'
 import { makeTools, type ToolEnvironment } from './tools.ts'
@@ -50,15 +50,18 @@ import { DEFAULT_CONTEXT_WINDOW, probeModelWindow, projectedContextWindow, route
 import {
   buildCompressibleSeqRanges,
   deferCompressPairHide,
+  findOpenTurn,
   liveRefOf,
   runCompactionTransaction,
   shadowedSeqsOf,
   stripOrphanedSurfaceToolMessages,
   type KernelRangeView,
 } from './region.ts'
-import { allLogMessages, overflowMarkerSummary, surfaceCoreMessages, surfaceEventsOf, toolCallIdOfResultEvent, traceSessionEvents } from './messages.ts'
+import { allLogMessages, extractEventText, isAmbientRow, overflowMarkerSummary, surfaceCoreMessages, surfaceEventsOf, toolCallIdOfResultEvent, traceSessionEvents } from './messages.ts'
+import { eventAtOf } from './session-events.ts'
+import { composeAmbientFrame, renderAmbientBody, type AmbientJobRegistry } from './ambient.ts'
 import { shadowedTokensViaMeter } from './host-tokens.ts'
-import { kernelConfigFor } from './config.ts'
+import { DEFAULT_AMBIENT_MAX_CHARS, kernelConfigFor, type AmbientConfig } from './config.ts'
 import {
   ACP_SETTINGS_NAMESPACE,
   AcpPluginConfigSchema,
@@ -77,7 +80,10 @@ import {
 import { PRESETS, PRESET_NAMES, isPresetName, resolvePreset, type NudgePreset, type PresetName } from './presets.ts'
 
 export { AcpStateStore } from './state.ts'
-export { kernelConfigFor, type KernelConfigInput } from './config.ts'
+export { DEFAULT_AMBIENT_MAX_CHARS, kernelConfigFor, type AmbientConfig, type KernelConfigInput } from './config.ts'
+export { composeAmbientFrame, renderAmbientBody, type AmbientJobRegistry, type AmbientJobView } from './ambient.ts'
+export { AMBIENT_FRAME_PREFIX, ambientTurnOfText, isAmbientRow } from './messages.ts'
+export { ambientGuardSeqOf } from './region.ts'
 export {
   PRESETS,
   PRESET_NAMES,
@@ -249,6 +255,23 @@ export interface AcpConfig {
   readonly settingsEnabled?: boolean
   /** Per-stage prompt template overrides (nudge / range table / system prompt / tool descriptions). See docs/configurable-prompts-design.md. */
   readonly prompts?: AcpPrompts
+  /**
+   * Host-state frame (`[ACP-STATE]`) injection: a tail row rebuilt every turn
+   * from live host state (today the background-job ledger). See src/ambient.ts.
+   * Default: enabled, 600 chars.
+   */
+  readonly ambient?: AmbientConfig
+  /**
+   * Produces the frame BODY for the current turn, or null to inject nothing this
+   * turn. Composition-layer ONLY, for the same reason `countTokens` and
+   * `prompts` are: it is a function, and the settings schema carries scalars.
+   *
+   * When omitted AND `ambient.enabled` is not false, the engine builds a default
+   * provider from the host's `ctx.jobs` service (the ledger that actually knows
+   * what is running). A composition without that service simply gets no frame —
+   * an absent service is not an error, it is "nothing to report".
+   */
+  readonly ambientProvider?: (agent: Agent) => string | null | Promise<string | null>
 }
 
 const DEFAULT_CONFIG: AcpConfig = {
@@ -268,6 +291,30 @@ const DEFAULT_CONFIG: AcpConfig = {
   // same-name keys.
   nudgeMaxContextLimitPct: 0.7,
   nudgeEmergencyThresholdPct: 0.85,
+}
+
+/**
+ * The full text of the newest `[ACP-STATE]` row still visible on the surface, or
+ * null.
+ *
+ * Scans the surface (not the log) on purpose: a row that compression already
+ * shadowed is no longer something the model can see, so comparing against it
+ * would suppress a frame whose content the model actually lost. Only the newest
+ * match matters — older frames are superseded by construction.
+ *
+ * Returns the WHOLE row (marker line included) because dedup must distinguish
+ * "same frame, later step of the same turn" from "same jobs, new turn": the
+ * marker's `turn=` is the only field that differs, and it is load-bearing for the
+ * guard set (see `ambientGuardSeqOf`).
+ */
+function latestAmbientTextOf(session: Session): string | null {
+  const nodes = session.surface.nodes
+  for (let index = nodes.length - 1; index >= 0; index -= 1) {
+    const event = eventAtOf(session, nodes[index]!)
+    if (event === undefined || !isAmbientRow(event)) continue
+    return extractEventText(event)
+  }
+  return null
 }
 
 export function resolveAcpConfig(config: Partial<AcpConfig> = {}): AcpConfig {
@@ -424,6 +471,14 @@ export class AcpCompactionEngine extends CompactionEngine {
   private settingsService: AcpSettingsService | undefined
   /** /acp-prune config read/write surface. */
   readonly settingsCommand: SettingsCommandSurface
+  /**
+   * Host-state frame provider. Resolved ONCE at construction: an explicit
+   * `ambientProvider` wins; otherwise the `ctx.jobs` ledger is adapted when the
+   * composition provides it; otherwise null (no frame — see `AcpConfig`).
+   */
+  private readonly ambientProvider: ((agent: Agent) => string | null | Promise<string | null>) | null
+  /** Hard cap on the frame body, in characters. */
+  private readonly ambientMaxChars: number
   /** Per route the adapter's per-request output cap (the output reservation); null = undisclosed. */
   private readonly outputReservationCache = new Map<string, number | null>()
   /** Per-agent context-overflow recovery budget (mirrors the host's `overflowRetries`). */
@@ -456,6 +511,16 @@ export class AcpCompactionEngine extends CompactionEngine {
     // arithmetic and the upstream root cause are in AGENTS.md rule 14.
     setDocCacheCap(128 * 1024 * 1024)
     this.store = new AcpStateStore()
+    // Host-state frame wiring. The provider is resolved HERE, once: reading
+    // `ctx.jobs` lazily per turn would re-resolve a service that can be absent
+    // at construction but present later (cold-start races, see the tools block
+    // above), while resolving it per turn also costs a lookup on a path that
+    // runs on EVERY step. The job-ledger adapter below reads through a thunk so
+    // a late-appearing service is still picked up.
+    this.ambientMaxChars = Math.max(0, Math.trunc(this.config.ambient?.maxChars ?? DEFAULT_AMBIENT_MAX_CHARS))
+    this.ambientProvider = this.config.ambient?.enabled === false
+      ? null
+      : this.config.ambientProvider ?? this.jobLedgerProvider(ctx)
 
     // ── Runtime settings seam (M6) ──────────────────────────────────────
     // The six settings-exposed knobs resolve as: schema default → composition
@@ -755,6 +820,59 @@ export class AcpCompactionEngine extends CompactionEngine {
       if (outcome === null) return decision
       return { kind: 'enter', messages: [...decision.messages, outcome.message] }
     })
+    // ── Host-state frame (ambient) ──────────────────────────────────────
+    // A SEPARATE listener from the nudge above, deliberately. Both must append a
+    // message to the same waterfall step, and a waterfall handler may call
+    // `next()` exactly once — folding the frame into the nudge listener would
+    // tie it to `autoNudge` (a user who turns nudges off would silently lose the
+    // job ledger) and would make its position depend on the nudge early-return.
+    // Two listeners nest instead: the FIRST registered handler is the outermost
+    // (cordis `waterfall` shifts callbacks in registration order), so the nudge
+    // listener — registered above — wraps this one and appends its message LAST.
+    // Both land at the tail, with the frame immediately before the nudge: the
+    // imperative nudge stays the final thing the model reads.
+    //
+    // The `decision.messages.length === 0` rules in dsh-agent-loop are the hard
+    // constraint here: a step-0 decision with no messages ENDS the turn, and a
+    // turn-end decision with no messages breaks the loop. So a null/empty body
+    // must return the decision UNCHANGED — never a freshly built empty array.
+    ctx.on('agent/pre-step', async (payload, next) => {
+      const decision = await next()
+      // A rejected step has no request to carry a frame; and there is no point
+      // composing one.
+      if (decision.kind === 'reject') return decision
+      if (this.ambientProvider === null) return decision
+      let body: string | null
+      try {
+        body = await this.ambientProvider(payload.agent)
+      } catch (error) {
+        // The frame is an optimisation, never a correctness requirement: a host
+        // ledger that throws (or a user provider with a bug) must not fail the
+        // step. Log once per occurrence and continue with the untouched
+        // decision — the model still runs, it just does not see the frame.
+        ctx.logger.warn(`billion-context: host-state frame skipped — provider failed: ${String(error)}`)
+        return decision
+      }
+      if (body === null || body.trim() === '') return decision
+      const session = payload.agent.session
+      const turn = findOpenTurn(surfaceEventsOf(session)) ?? 0
+      const text = composeAmbientFrame(turn, body)
+      // Dedup compares the FULL row, turn stamp included — deliberately not just
+      // the body. Within one turn the stamp cannot differ, so an identical body
+      // is an identical row (skip). Across turns the stamp MUST differ: reusing
+      // the previous turn's row would leave the frame stamped with a turn that is
+      // no longer open, and `ambientGuardSeqOf` would then guard nothing (it
+      // matches the embedded ordinal against the open turn). Suppressing the
+      // re-injection there would trade one message for losing the protection.
+      if (latestAmbientTextOf(session) === text) return decision
+      return {
+        kind: 'enter',
+        messages: [...decision.messages, createUserMessage({
+          content: [{ type: 'text', text }],
+          source: { kind: 'plugin:billion-context' },
+        })],
+      }
+    })
     // ── Context-overflow recovery (M5) ─────────────────────────────────
     // The seam rethrows a failed request unless a listener answers
     // `agent/request-error` with `{ kind: 'retry' }` (dsh-agent-loop), and
@@ -868,6 +986,32 @@ export class AcpCompactionEngine extends CompactionEngine {
    * exact value (they own the denominator); a failed probe keeps the raw
    * fallback.
    */
+  /**
+   * The default host-state provider: adapt the host's job ledger into a frame.
+   *
+   * `ctx.jobs` is an OPTIONAL service — a composition that never mounts a job
+   * runner has no ledger, and that is not an error (there is simply nothing
+   * running). It is read through `ctx.get` on EVERY call rather than captured
+   * once, because unrelated composition rows start concurrently: the first step
+   * can run before the jobs row is up, and a captured `undefined` would silently
+   * disable the frame for the process lifetime.
+   *
+   * Returns null (no frame) when the service is absent, when it exposes no
+   * `list`, or when the ledger has nothing to say — see renderAmbientBody.
+   */
+  private jobLedgerProvider(ctx: Context): (agent: Agent) => string | null {
+    return (agent: Agent) => {
+      const registry = ctx.get('jobs') as AmbientJobRegistry | undefined
+      if (registry === undefined || typeof registry.list !== 'function') return null
+      // Owner-scoped list: the host returns jobs owned by this session PLUS
+      // unowned ones — exactly the set this agent could collide with. A ledger
+      // that throws propagates to the listener, which logs and skips the turn
+      // rather than failing the step.
+      const jobs = registry.list(agent.session.id)
+      return renderAmbientBody(jobs, { maxChars: this.ambientMaxChars })
+    }
+  }
+
   async windowFor(agent: Agent): Promise<AcpWindow> {
     const live = this.readSettingsSource()
     if (live.modelContextLimit !== undefined) {

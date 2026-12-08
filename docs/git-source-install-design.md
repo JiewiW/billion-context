@@ -1,11 +1,11 @@
 # 设计说明:git 源安装为什么必须带预构建产物(dist 入库)
 
-> 关联 issue:[#92 git 源安装失败:仓库未提供 dist 预构建产物,且 pnpm 默认拦截构建脚本(allowBuilds)](https://github.com/Tyan66666/billion-context/issues/92)
+> 关联 issue:[#92 git 源安装失败:仓库未提供 dist 预构建产物,且 pnpm 默认拦截构建脚本(allowBuilds)](https://github.com/JiewiW/billion-context/issues/92)
 > 状态:v0.2.17 起随 dist 入库生效,本文记录决策依据,防止未来被"清理"回去。
 
 ## 问题
 
-从 git 源安装(插件商店展示的形式,如 `dsh plugin add github:Tyan66666/billion-context`)在 pnpm 11 上必然失败,报 `nothing installable: the plugin(s) need a build step (blocked by default, see allowBuilds) or ship no prebuilt artifacts`。而商店条目里该插件的一键安装命令恰恰就是这个 git 形式。
+从 git 源安装(插件商店展示的形式,如 `dsh plugin add github:JiewiW/billion-context`)在 pnpm 11 上必然失败,报 `nothing installable: the plugin(s) need a build step (blocked by default, see allowBuilds) or ship no prebuilt artifacts`。而商店条目里该插件的一键安装命令恰恰就是这个 git 形式。
 
 ## 根因(三个,叠加)
 

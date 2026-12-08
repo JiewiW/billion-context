@@ -1,7 +1,7 @@
 {
 	"name": "billion-context",
-	"version": "0.3.0",
-	"description": "Unmaintained — use ranxianglei/billion-context instead. Active Context Pruning (ACP) for the DeepSeek Harness — model-driven context management as a CompactionEngine backend.",
+	"version": "0.4.0",
+	"description": "Active Context Pruning (ACP) for the DeepSeek Harness — model-driven context management as a CompactionEngine backend.",
 	"keywords": [
 		"deepseek",
 		"harness",
@@ -37,6 +37,14 @@
 		}
 	},
 	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/JiewiW/billion-context.git"
+	},
+	"homepage": "https://github.com/JiewiW/billion-context#readme",
+	"bugs": {
+		"url": "https://github.com/JiewiW/billion-context/issues"
+	},
 	"engines": {
 		"node": ">=20"
 	},

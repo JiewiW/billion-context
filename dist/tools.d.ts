@@ -110,6 +110,29 @@ export declare const compressParameters: {
 /** Exported so the ref-width contract test can pin it without a 100K-message fixture. */
 export declare function mnRefIndex(value: string): number | null;
 /**
+ * Summary gate for host-state frames.
+ *
+ * A `[ACP-STATE]` row is rebuilt from live host state at the start of every
+ * turn, so its content is stale by construction one turn later. A summary is the
+ * ONLY record of its range — freezing a frame into one makes the model reason
+ * about a dead turn forever, and nothing can repair it afterwards (the summary
+ * is what later readers see; the frame it copied is gone from the surface). This
+ * is therefore a REJECT, not a warning: unlike a wasted compression, a summary
+ * that captured a frame cannot be undone without decompressing and redoing the
+ * whole range.
+ *
+ * The check is textual and deliberate about that: the marker is the ONLY handle
+ * available (the summary is free text the model wrote), and the system prompt
+ * states the rule so a compliant model never trips it. A summary that merely
+ * DISCUSSES the marker — e.g. quoting this very rule — is indistinguishable from
+ * one that copied a frame; erring toward refusal is the right side because the
+ * cost of a false reject is one rewritten summary, while a false accept is
+ * permanent.
+ */
+export declare function summaryCoversAmbientFrame(summary: string): boolean;
+/** Rejection text for a range whose summary copied a host-state frame. */
+export declare function ambientSummaryRejectionNote(startSeq: unknown, endSeq: unknown): string;
+/**
  * Pure gate helpers for the compress tool's CURRENT-instruction-row rejection.
  *
  * Decision history (issue #71 review): the first draft only WARNED when a

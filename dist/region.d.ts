@@ -345,6 +345,27 @@ export declare function newestSkillCatalogSeqOf(session: Session): number | null
  */
 export declare function guardedSurfaceSeqsOf(session: Session): Set<number>;
 /**
+ * The ONE host-state frame that must survive compression: the newest
+ * `[ACP-STATE]` row belonging to the CURRENT open turn, or null.
+ *
+ * Why exactly one, and why only inside an open turn (docs/…state-injection):
+ * the frame is rebuilt from live host state at the start of every turn, so the
+ * newest copy is the only one whose content is not stale — and it is stale the
+ * moment the turn ends, when the next turn's copy supersedes it. Guarding older
+ * copies would pin rows the model can already replace; guarding outside a turn
+ * would pin a row nothing refreshes. Both directions are therefore deliberate,
+ * not conservative.
+ *
+ * `findOpenTurn` returns null between turns (the common case) and ALSO when a
+ * turn never closed (crash, hard kill). The second case is why the turn number
+ * embedded in the frame is preferred over log adjacency: a stale open turn must
+ * not keep guarding a frame from a turn that has since been superseded. When the
+ * embedded ordinal disagrees with the log, the log wins and NOTHING is guarded —
+ * fail-open toward compressibility, because a wrongly-guarded row blocks the
+ * model's cleanup while a wrongly-compressible row is merely re-injected.
+ */
+export declare function ambientGuardSeqOf(session: Session): number | null;
+/**
  * The kernel's own view of what can be compressed, as the engine hands it to
  * the range table: the geometry (`nudge.compressibleRanges`) plus the ref map
  * that turns a kernel ref back into a surface seq (`state.messageRefs`).

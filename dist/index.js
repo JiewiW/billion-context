@@ -6624,7 +6624,7 @@ function makePreview(text, query, len) {
 }
 
 // src/index.ts
-import { CONTEXT_WINDOW_EXCEEDED_CODE } from "@deepseek-ai/dsh-llm";
+import { CONTEXT_WINDOW_EXCEEDED_CODE, createUserMessage as createUserMessage3 } from "@deepseek-ai/dsh-llm";
 
 // src/lru.ts
 var DEFAULT_SESSION_CACHE_LIMIT = 512;
@@ -6991,6 +6991,24 @@ function buildToolCallIndex(events) {
   return index;
 }
 var SUMMARY_FRAME_PREFIX = "[Model-written summary \u2014 not user words; re-verify any obligations before relying on them]";
+var AMBIENT_FRAME_PREFIX = "[ACP-STATE]";
+function ambientTurnOfText(text) {
+  if (!text.startsWith(AMBIENT_FRAME_PREFIX)) return null;
+  const match = /^\[ACP-STATE\]\s+turn=(\d+)/.exec(text);
+  if (match === null) return null;
+  const turn = Number(match[1]);
+  return Number.isSafeInteger(turn) ? turn : null;
+}
+function isAmbientRow(event) {
+  if (event.type !== "user/message") return false;
+  const source = event.data.source;
+  if (source === void 0) return false;
+  const kind = source.kind;
+  const plugin = typeof source.plugin === "string" ? source.plugin : void 0;
+  const ours = kind === "plugin:billion-context" || kind === "plugin" && plugin === "billion-context";
+  if (!ours) return false;
+  return extractEventText(event).startsWith(AMBIENT_FRAME_PREFIX);
+}
 function withSummaryFramePrefix(text) {
   if (text.startsWith(SUMMARY_FRAME_PREFIX)) return text;
   if (isEngineWrittenSummary(text)) return text;
@@ -8155,7 +8173,23 @@ function guardedSurfaceSeqsOf(session) {
       break;
     }
   }
+  const ambient = ambientGuardSeqOf(session);
+  if (ambient !== null) guarded.add(ambient);
   return guarded;
+}
+function ambientGuardSeqOf(session) {
+  const openTurn = findOpenTurn(sessionEventsOf(session));
+  if (openTurn === null) return null;
+  const nodes = session.surface.nodes;
+  for (let index = nodes.length - 1; index >= 0; index -= 1) {
+    const seq = nodes[index];
+    const event = eventAtOf(session, seq);
+    if (event === void 0 || !isAmbientRow(event)) continue;
+    const embedded = ambientTurnOfText(extractEventText(event));
+    if (embedded === null || embedded !== openTurn) return null;
+    return seq;
+  }
+  return null;
 }
 function liveRefOf(byRaw, key) {
   const ref = byRaw[key];
@@ -8183,6 +8217,8 @@ function protectedSurfaceSeqs(session, preserve) {
   for (const seq of newestInstructionSeqsOf(session)) protectedSeqs.add(seq);
   const newestCatalog = newestSkillCatalogSeqOf(session);
   if (newestCatalog !== null) protectedSeqs.add(newestCatalog);
+  const ambient = ambientGuardSeqOf(session);
+  if (ambient !== null) protectedSeqs.add(ambient);
   return protectedSeqs;
 }
 function compressibleSegmentsOf(session, fromIndex, toIndex, protectedSeqs, mediaPriceOf) {
@@ -8513,6 +8549,7 @@ var AcpStateStore = class {
 import { defineTool, ToolArgsError } from "@deepseek-ai/dsh-tools";
 
 // src/config.ts
+var DEFAULT_AMBIENT_MAX_CHARS = 600;
 function kernelConfigFor(input) {
   const nudgePatch = {};
   if (input.nudgeMinContextLimitPct !== void 0) nudgePatch.minContextLimitPct = input.nudgeMinContextLimitPct;
@@ -8669,7 +8706,9 @@ Tiered compression: each compressed block appears on the surface as one summary 
 
 {tier3CondenseRules}
 
-When you write a summary, it becomes the ONLY record of that range: keep file paths, signatures, exact values, decisions, and error strings verbatim so a later reader (or you, after decompress) can continue without the original. A mid-task compression must also hand off STATE, not just facts: where you are in the task and what remains (open TODOs), which approaches you already ruled out (dead ends), and which intermediate artifacts are already done and where they live \u2014 so the next step continues instead of re-running work you already did. Never reuse historical seqs \u2014 the surface moves as messages land and compress; verify with acp_status.`
+When you write a summary, it becomes the ONLY record of that range: keep file paths, signatures, exact values, decisions, and error strings verbatim so a later reader (or you, after decompress) can continue without the original. A mid-task compression must also hand off STATE, not just facts: where you are in the task and what remains (open TODOs), which approaches you already ruled out (dead ends), and which intermediate artifacts are already done and where they live \u2014 so the next step continues instead of re-running work you already did. Never reuse historical seqs \u2014 the surface moves as messages land and compress; verify with acp_status.
+
+Host state frames marked [ACP-STATE] are transient and rebuilt every turn: their content describes the host's live state at the moment of injection and is stale the moment the next turn begins. Never copy their content into a summary, and never treat their content as durable fact \u2014 omit them entirely when the summarized range contains one. A summary that contains [ACP-STATE] is rejected outright, because a frozen frame would make a dead turn the only record of that range.`
 };
 var DEFAULT_RESOLVED = DEFAULT_PROMPTS;
 
@@ -9109,6 +9148,12 @@ function validateContentItems(content) {
   });
   if (violations.length > 0) throw new ToolArgsError(violations);
 }
+function summaryCoversAmbientFrame(summary) {
+  return summary.includes(AMBIENT_FRAME_PREFIX);
+}
+function ambientSummaryRejectionNote(startSeq, endSeq) {
+  return `range ${String(startSeq)}..${String(endSeq)} rejected: the summary contains ${AMBIENT_FRAME_PREFIX}, which marks a host-state frame rebuilt every turn. Never copy a frame into a summary \u2014 omit it entirely (a frame inside the span contributes nothing durable) and summarise the surrounding messages instead.`;
+}
 function guardedRowsInSpan(guarded, shadowed) {
   const inSpan = new Set(shadowed);
   return [...guarded].filter((seq) => inSpan.has(seq)).sort((a, b) => a - b);
@@ -9285,6 +9330,10 @@ async function handleCompress(env, args, exec) {
         continue;
       }
       throw error;
+    }
+    if (summaryCoversAmbientFrame(range.summary)) {
+      rejectedNotes.push(`  ${ambientSummaryRejectionNote(startSeq, endSeq)}`);
+      continue;
     }
     const shadowedSpan = shadowedSeqsOf(session, resolved.start, resolved.end);
     const instructionHits = guardedRowsInSpan(guardedSeqs, shadowedSpan);
@@ -10007,6 +10056,9 @@ function compressText(env, agent, args) {
   if (blockRefForSummarySeq(session, start) !== null || blockRefForSummarySeq(session, end) !== null) {
     return "/acp-prune compress: the range touches a compressed block summary node \u2014 distill it with the compress tool (seq-based batch), not /acp-prune compress";
   }
+  if (summaryCoversAmbientFrame(summary)) {
+    return ambientSummaryRejectionNote(startSeq, endSeq);
+  }
   const shadowed = shadowedSeqsOf(session, start, end);
   const instructionHits = guardedRowsInSpan(guardedSurfaceSeqsOf(session), shadowed);
   if (instructionHits.length > 0) {
@@ -10197,6 +10249,73 @@ async function configText(env, rest) {
 var ACP_SYSTEM_PROMPT = renderSystemPrompt(DEFAULT_PROMPTS);
 var ACP_SYSTEM_PROMPT_ORDER = 150;
 
+// src/ambient.ts
+var MAX_JOB_ROWS = 6;
+function stateWordOf(job) {
+  switch (job.status) {
+    case "running":
+      return "running";
+    case "stopping":
+      return "stopping";
+    case "completed":
+      return exitWordOf(job) ?? "exited";
+    case "failed":
+      return exitWordOf(job) ?? "failed";
+    case "killed":
+      return exitWordOf(job) ?? "killed";
+    default:
+      return job.status;
+  }
+}
+function exitWordOf(job) {
+  const detail = job.detail;
+  if (detail === void 0) return null;
+  const match = /exit(?:\s+code)?:?\s*(-?\d+)/i.exec(detail);
+  if (match === null) return null;
+  return `exited(${match[1]})`;
+}
+function elapsedOf(ms, now) {
+  const seconds = Math.max(0, Math.round((now - ms) / 1e3));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  return `${Math.round(minutes / 60)}h`;
+}
+function rowOf(job, now) {
+  const parts = [stateWordOf(job), job.id, JSON.stringify(job.label)];
+  const since = job.finishedAt ?? job.startedAt;
+  if (Number.isFinite(since)) parts.push(elapsedOf(since, now));
+  if (job.progress !== void 0 && job.progress !== "") parts.push(`progress ${job.progress}`);
+  return parts.join(" ");
+}
+function orderedJobsOf(jobs) {
+  const running = jobs.filter((job) => job.status === "running" || job.status === "stopping");
+  const settled = jobs.filter((job) => job.status !== "running" && job.status !== "stopping").slice().sort((a, b) => (b.finishedAt ?? b.startedAt) - (a.finishedAt ?? a.startedAt));
+  return [...running, ...settled];
+}
+function truncateBody(body, maxChars) {
+  if (body.length <= maxChars) return body;
+  const marker = "\u2026(truncated)";
+  const keep = Math.max(0, maxChars - marker.length);
+  return `${body.slice(0, keep)}${marker}`;
+}
+function renderAmbientBody(jobs, options) {
+  const now = options.now ?? Date.now();
+  if (jobs.length === 0) {
+    const note = "no jobs recorded in this DSH process; a job started before a DSH restart is invisible here but may still be running \u2014 check its output file before re-running it";
+    return truncateBody(note, options.maxChars);
+  }
+  const ordered = orderedJobsOf(jobs);
+  const shown = ordered.slice(0, MAX_JOB_ROWS);
+  const lines = shown.map((job) => rowOf(job, now));
+  if (ordered.length > shown.length) lines.push(`+${ordered.length - shown.length} more`);
+  return truncateBody(lines.join("\n"), options.maxChars);
+}
+function composeAmbientFrame(turn, body) {
+  return `${AMBIENT_FRAME_PREFIX} turn=${turn}
+${body}`;
+}
+
 // src/index.ts
 var DEFAULT_CONFIG = {
   autoModelContextLimit: true,
@@ -10216,6 +10335,15 @@ var DEFAULT_CONFIG = {
   nudgeMaxContextLimitPct: 0.7,
   nudgeEmergencyThresholdPct: 0.85
 };
+function latestAmbientTextOf(session) {
+  const nodes = session.surface.nodes;
+  for (let index = nodes.length - 1; index >= 0; index -= 1) {
+    const event = eventAtOf(session, nodes[index]);
+    if (event === void 0 || !isAmbientRow(event)) continue;
+    return extractEventText(event);
+  }
+  return null;
+}
 function resolveAcpConfig(config = {}) {
   const resolved = resolvePresetThresholds({ ...DEFAULT_CONFIG, ...config }, config);
   assertNudgeThresholdOrder(resolved);
@@ -10303,6 +10431,14 @@ var AcpCompactionEngine = class extends CompactionEngine {
   settingsService;
   /** /acp-prune config read/write surface. */
   settingsCommand;
+  /**
+   * Host-state frame provider. Resolved ONCE at construction: an explicit
+   * `ambientProvider` wins; otherwise the `ctx.jobs` ledger is adapted when the
+   * composition provides it; otherwise null (no frame — see `AcpConfig`).
+   */
+  ambientProvider;
+  /** Hard cap on the frame body, in characters. */
+  ambientMaxChars;
   /** Per route the adapter's per-request output cap (the output reservation); null = undisclosed. */
   outputReservationCache = /* @__PURE__ */ new Map();
   /** Per-agent context-overflow recovery budget (mirrors the host's `overflowRetries`). */
@@ -10317,6 +10453,8 @@ var AcpCompactionEngine = class extends CompactionEngine {
     this.kernel = createCore(ports);
     setDocCacheCap(128 * 1024 * 1024);
     this.store = new AcpStateStore();
+    this.ambientMaxChars = Math.max(0, Math.trunc(this.config.ambient?.maxChars ?? DEFAULT_AMBIENT_MAX_CHARS));
+    this.ambientProvider = this.config.ambient?.enabled === false ? null : this.config.ambientProvider ?? this.jobLedgerProvider(ctx);
     const compositionEntry = presetFilledSettingsEntry(config);
     const initialCurrent = resolveAcpSettings(liveSettingsFromRefs(compositionEntry));
     let current = initialCurrent;
@@ -10482,6 +10620,30 @@ var AcpCompactionEngine = class extends CompactionEngine {
       if (outcome === null) return decision;
       return { kind: "enter", messages: [...decision.messages, outcome.message] };
     });
+    ctx.on("agent/pre-step", async (payload, next) => {
+      const decision = await next();
+      if (decision.kind === "reject") return decision;
+      if (this.ambientProvider === null) return decision;
+      let body;
+      try {
+        body = await this.ambientProvider(payload.agent);
+      } catch (error) {
+        ctx.logger.warn(`billion-context: host-state frame skipped \u2014 provider failed: ${String(error)}`);
+        return decision;
+      }
+      if (body === null || body.trim() === "") return decision;
+      const session = payload.agent.session;
+      const turn = findOpenTurn(surfaceEventsOf(session)) ?? 0;
+      const text = composeAmbientFrame(turn, body);
+      if (latestAmbientTextOf(session) === text) return decision;
+      return {
+        kind: "enter",
+        messages: [...decision.messages, createUserMessage3({
+          content: [{ type: "text", text }],
+          source: { kind: "plugin:billion-context" }
+        })]
+      };
+    });
     ctx.on("agent/status", ({ agent, status }) => {
       if (status !== "idle") return;
       this.overflowRetries.delete(agent);
@@ -10569,6 +10731,27 @@ var AcpCompactionEngine = class extends CompactionEngine {
    * exact value (they own the denominator); a failed probe keeps the raw
    * fallback.
    */
+  /**
+   * The default host-state provider: adapt the host's job ledger into a frame.
+   *
+   * `ctx.jobs` is an OPTIONAL service — a composition that never mounts a job
+   * runner has no ledger, and that is not an error (there is simply nothing
+   * running). It is read through `ctx.get` on EVERY call rather than captured
+   * once, because unrelated composition rows start concurrently: the first step
+   * can run before the jobs row is up, and a captured `undefined` would silently
+   * disable the frame for the process lifetime.
+   *
+   * Returns null (no frame) when the service is absent, when it exposes no
+   * `list`, or when the ledger has nothing to say — see renderAmbientBody.
+   */
+  jobLedgerProvider(ctx) {
+    return (agent) => {
+      const registry3 = ctx.get("jobs");
+      if (registry3 === void 0 || typeof registry3.list !== "function") return null;
+      const jobs = registry3.list(agent.session.id);
+      return renderAmbientBody(jobs, { maxChars: this.ambientMaxChars });
+    };
+  }
   async windowFor(agent) {
     const live = this.readSettingsSource();
     if (live.modelContextLimit !== void 0) {
@@ -10751,11 +10934,13 @@ export {
   ACP_SETTINGS_NAMESPACE,
   ACP_SYSTEM_PROMPT,
   ACP_SYSTEM_PROMPT_ORDER,
+  AMBIENT_FRAME_PREFIX,
   AcpCompactionEngine,
   AcpPluginConfigSchema,
   AcpSettingsSchema,
   AcpStateStore,
   AlreadyCompressedRangeError,
+  DEFAULT_AMBIENT_MAX_CHARS,
   DEFAULT_CONTEXT_WINDOW,
   DEFAULT_PROMPTS,
   DEFAULT_RESOLVED,
@@ -10766,11 +10951,14 @@ export {
   SETTING_DEFAULTS,
   VOLATILE_WRITE,
   acpCommand,
+  ambientGuardSeqOf,
+  ambientTurnOfText,
   assertNoActiveCompaction,
   blockRefForSummarySeq,
   blockRegistry,
   buildNudge,
   compactionIdsOfKernelBlocks,
+  composeAmbientFrame,
   dedupeSupersededSnapshots,
   index_default as default,
   describeSettingsChange,
@@ -10781,6 +10969,7 @@ export {
   filterSettingsEntry,
   findOpenTurn,
   hideCompressToolPair,
+  isAmbientRow,
   isPresetName,
   isVolatileRef,
   kernelConfigFor,
@@ -10791,6 +10980,7 @@ export {
   projectEvent,
   projectedContextWindow,
   rebuildBlockLedger,
+  renderAmbientBody,
   renderSystemPrompt,
   renderTemplate,
   resolveAcpConfig,

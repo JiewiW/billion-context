@@ -9,14 +9,14 @@
 
 ## 0. 先校准对象：它到底是什么，代码在哪
 
-"billion-context" 不是一个单一仓库，而是一个**家族**。搜下来是三条线：
+"billion-context" 这个名字在生态里出现过多个仓库。本文剖析的对象是 **`JiewiW/billion-context`**——面向 DeepSeek Harness（DSH）的独立 ACP 插件，也是本仓库：
 
 | 仓库 | Star | 角色 | 状态 |
 |---|---|---|---|
-| `ranxianglei/billion-context` | 2596 | **官方统一版**，同时支持 pi / OpenCode / Claude Code 等二十余宿主 | 活跃，作者推荐用它 |
-| `ranxianglei/billion-context-pi` | 261 | 原始 Pi 适配版 | 历史版本 |
-| `Tyan66666/billion-context` | 162 | DeepSeek Harness（DSH）适配版 —— **你本地装的就是这条** | **已停止维护**，README 顶部明确让你改用官方版 |
-| `ranxianglei/acp-kernel` | 41 | **压缩内核本身**，零运行时依赖，ACP = Active Context Pruning | 单一事实源 |
+| `JiewiW/billion-context` | 162 | **本文对象**：DeepSeek Harness（DSH）的 ACP 压缩后端插件 —— **你本地装的就是这条** | **活跃维护**，独立版本线 |
+| `ranxianglei/billion-context` | 2596 | 早期代码库的来源；经多轮 DSH 定制后已与本仓库显著分化 | 与本仓库各自独立 |
+| `ranxianglei/billion-context-pi` | 261 | Pi 编码代理适配版，本仓库默认行为的设计基线 | 历史版本 |
+| `ranxianglei/acp-kernel` | 41 | **压缩内核本身**，零运行时依赖，ACP = Active Context Pruning；本仓库的固定版本依赖 | 单一事实源 |
 
 **关键结构关系是理解全部机制的前提**：
 
@@ -25,10 +25,10 @@ billion-context（适配器，薄）
    └─ 复用 acp-kernel（内核，纯函数，零 I/O）
         └─ 宿主注入 countTokens + 消息列表；流失的数据一律由适配器负责
 
-billion-context（官方统一版）= 同一套 acp-kernel + 更宽的宿主适配层
+billion-context（本仓库，DSH 适配版）= 同一套 acp-kernel + DSH 专用适配层
 ```
 
-所以**你遇到的问题，绝大部分不在 DSH 适配层，而在内核的通用设计取舍里** —— 而官方统一版沿用同一内核，意味着其中大部分取舍换过去依然存在。这点很重要，先说在前面。
+所以**你遇到的问题，绝大部分不在 DSH 适配层，而在内核的通用设计取舍里** —— 任何复用同一内核的适配器都会继承这些取舍。这点很重要，先说在前面。
 
 本机核对结果：
 
@@ -39,7 +39,7 @@ billion-context（官方统一版）= 同一套 acp-kernel + 更宽的宿主适�
 但意外收获：**找到了一条仍在插件挂载状态下跑出来的会话**（详见第 3 节），所以本文的案例不是推演，是**现场证据**。已克隆源码到本机供你改设计时对照：
 
 ```
-D:\dsh\_bc-src\bcdsh\   ← Tyan66666/billion-context（含 src/*.ts）
+D:\dsh\_bc-src\bcdsh\   ← JiewiW/billion-context（含 src/*.ts）
 D:\dsh\_bc-src\bcpi\    ← ranxianglei/billion-context-pi
 D:\dsh\_bc-src\acpk\    ← ranxianglei/acp-kernel（核心，20.5k 行）
 ```

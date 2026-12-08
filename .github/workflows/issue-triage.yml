@@ -42,7 +42,7 @@ jobs:
           # 且一个 issue 同时挂 P0+P1 时永远写先匹配的那个。
           EVENT_LABEL: ${{ github.event.label.name }}
           PROJECT: 1
-          OWNER: Tyan66666
+          OWNER: JiewiW
           # Priority 单选字段 id(PVTSSF_ 前缀,项目级稳定 node id)。
           # 选项 id 不再硬编码:运行时按 option name 从 field-list 查完整 node id,
           # 避免复制时截断(GraphQL 只认完整 PVTSEO_ 前缀 id)。

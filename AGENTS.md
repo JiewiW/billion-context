@@ -1,13 +1,13 @@
 # billion-context — Development Specification
 
-> **🛑 UNMAINTAINED — do not start new feature work.**
-> The owner has stopped maintaining this repository. It is superseded by **[ranxianglei/billion-context](https://github.com/ranxianglei/billion-context)**, the unified upstream version with native DeepSeek Harness support (one implementation covering pi / OpenCode / Claude Code and 20+ other hosts). Fixes belong upstream, in that repo — not here. This document is kept as the record of how the DSH port works, and as reference for anyone reading or installing a published version (they remain installable but unsupported).
+> **✅ MAINTAINED — this repository is the project.** Active development happens here, in `JiewiW/billion-context`. File fixes, features and releases in this repository.
+> **History (one line, no ongoing relationship):** the codebase began as a fork of `ranxianglei/billion-context` in its early days. After many rounds of DSH-specific work — quote-fidelity gating, user-verbatim preservation, T1/T2/T3 layered compression tuning, the durable-surface transaction layer, host-state frames — the two have diverged far enough that this is now maintained as a **standalone plugin**, not a downstream mirror. There is no sync obligation in either direction, and no upstream to defer to: a defect found here is fixed here.
 
 > **This document is the highest-priority specification. All developers (including AI Agents) MUST comply.**
 
 ## 1. Project Overview
 
-**billion-context** is Active Context Pruning (ACP) for the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) — model-driven context management delivered as a `CompactionEngine` backend. It is a **port/derivation** of [billion-context-pi](https://github.com/ranxianglei/billion-context-pi) (by ranxianglei, MIT); the compression core [acp-kernel](https://github.com/ranxianglei/acp-kernel) is reused verbatim.
+**billion-context** is Active Context Pruning (ACP) for the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) — model-driven context management delivered as a `CompactionEngine` backend. Its design derives from [billion-context-pi](https://github.com/ranxianglei/billion-context-pi) (by ranxianglei, MIT) and it depends on the framework-agnostic compression core [acp-kernel](https://github.com/ranxianglei/acp-kernel), used verbatim as a pinned dependency.
 
 The model decides *when* and *what* to compress — not a hard limit. Automatic policy never summarizes by itself: it only nudges.
 

@@ -16,6 +16,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { AcpStateStore } from './state.ts'
 import { kernelConfigFor, type KernelConfigInput } from './config.ts'
+import { AMBIENT_FRAME_PREFIX } from './messages.ts'
 import { resolveTokenCount } from './nudge.ts'
 import { routeFor, type AcpWindow } from './window.ts'
 import {
@@ -385,6 +386,35 @@ function validateContentItems(content: NonNullable<CompressArgs['content']>): vo
     }
   })
   if (violations.length > 0) throw new ToolArgsError(violations)
+}
+
+/**
+ * Summary gate for host-state frames.
+ *
+ * A `[ACP-STATE]` row is rebuilt from live host state at the start of every
+ * turn, so its content is stale by construction one turn later. A summary is the
+ * ONLY record of its range — freezing a frame into one makes the model reason
+ * about a dead turn forever, and nothing can repair it afterwards (the summary
+ * is what later readers see; the frame it copied is gone from the surface). This
+ * is therefore a REJECT, not a warning: unlike a wasted compression, a summary
+ * that captured a frame cannot be undone without decompressing and redoing the
+ * whole range.
+ *
+ * The check is textual and deliberate about that: the marker is the ONLY handle
+ * available (the summary is free text the model wrote), and the system prompt
+ * states the rule so a compliant model never trips it. A summary that merely
+ * DISCUSSES the marker — e.g. quoting this very rule — is indistinguishable from
+ * one that copied a frame; erring toward refusal is the right side because the
+ * cost of a false reject is one rewritten summary, while a false accept is
+ * permanent.
+ */
+export function summaryCoversAmbientFrame(summary: string): boolean {
+  return summary.includes(AMBIENT_FRAME_PREFIX)
+}
+
+/** Rejection text for a range whose summary copied a host-state frame. */
+export function ambientSummaryRejectionNote(startSeq: unknown, endSeq: unknown): string {
+  return `range ${String(startSeq)}..${String(endSeq)} rejected: the summary contains ${AMBIENT_FRAME_PREFIX}, which marks a host-state frame rebuilt every turn. Never copy a frame into a summary — omit it entirely (a frame inside the span contributes nothing durable) and summarise the surrounding messages instead.`
 }
 
 /**
@@ -785,6 +815,17 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
         continue
       }
       throw error
+    }
+    // Host-state frame gate — BEFORE the kernel, like every other rejection in
+    // this loop. Ordering is the whole point: `applyCompression` below already
+    // advances the kernel state (`env.store.set` right after it), so a gate that
+    // ran afterwards would leave a block created in the kernel with no matching
+    // durable transaction on our side — the split-brain state this engine treats
+    // as its worst failure mode. Refusing here means the kernel never sees the
+    // range at all.
+    if (summaryCoversAmbientFrame(range.summary)) {
+      rejectedNotes.push(`  ${ambientSummaryRejectionNote(startSeq, endSeq)}`)
+      continue
     }
     // Hard reject BEFORE the kernel: a span covering a CURRENT injected policy
     // row has no legitimate outcome — the host re-injects the newest AGENTS.md

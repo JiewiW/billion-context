@@ -16,6 +16,34 @@
 
 import { defaultConfig, type Config } from 'acp-kernel'
 
+/**
+ * Host-state frame (`[ACP-STATE]`) knobs. Deliberately separate from
+ * `KernelConfigInput`: nothing here reaches acp-kernel — the kernel never sees
+ * these rows, which is the whole point (a frame is re-projected every turn, so
+ * it must never be distilled into a summary the kernel owns).
+ *
+ * `provider` is a FUNCTION and therefore deliberately absent: the settings layer
+ * is a schemastery schema of scalars (src/settings.ts excludes every
+ * object/function knob — coreOverrides, countTokens, prompts), so a provider can
+ * only arrive from the composition layer or be built by the engine from a live
+ * host service. Putting it here would make it silently unreachable through the
+ * documented config path.
+ */
+export interface AmbientConfig {
+  /** Inject the host-state frame each turn. Default true. */
+  readonly enabled?: boolean
+  /**
+   * Hard cap on the frame body, in characters. A frame is a tail injection that
+   * invalidates the cached prefix every turn, so its cost is paid per turn —
+   * a cap keeps that cost bounded instead of letting a long job list grow it
+   * without limit. Truncation is marked, never silent.
+   */
+  readonly maxChars?: number
+}
+
+/** Default cap: ~150 tokens at the host's 4-chars-per-token estimate. */
+export const DEFAULT_AMBIENT_MAX_CHARS = 600
+
 /** The kernel-facing knobs shared by the nudge path and the compress tool. */
 export interface KernelConfigInput {
   readonly modelContextLimit: number

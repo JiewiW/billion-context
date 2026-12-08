@@ -7,7 +7,7 @@
 
 import type { CommandDefinition } from '@deepseek-ai/dsh-commands'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { guardedRowsInSpan, liveCarrierRejectionNote, protectedRowRejectionNote, resolveEffectiveWindow, type ToolEnvironment } from './tools.ts'
+import { ambientSummaryRejectionNote, guardedRowsInSpan, liveCarrierRejectionNote, protectedRowRejectionNote, resolveEffectiveWindow, summaryCoversAmbientFrame, type ToolEnvironment } from './tools.ts'
 import { resolveTokenCount } from './nudge.ts'
 import { kernelConfigFor } from './config.ts'
 import { SettingsConflictError } from '@deepseek-ai/dsh-settings'
@@ -145,6 +145,13 @@ function compressText(env: ToolEnvironment, agent: Agent, args: string[]): strin
   // #71 review B1). Resolved edges, not the raw inputs: resolveSurfaceRange may
   // move them to a balanced cut, and a raw edge absent from the surface makes
   // shadowedSeqsOf slice a garbage span.
+  // Same summary gate as the compress tool (src/tools.ts): a `[ACP-STATE]` frame
+  // is rebuilt every turn, so freezing one into a durable summary makes a dead
+  // turn the only record of this range. Explicit human intent does not override
+  // that — there is no legitimate outcome, only a summary that must be redone.
+  if (summaryCoversAmbientFrame(summary)) {
+    return ambientSummaryRejectionNote(startSeq, endSeq)
+  }
   const shadowed = shadowedSeqsOf(session, start, end)
   const instructionHits = guardedRowsInSpan(guardedSurfaceSeqsOf(session), shadowed)
   if (instructionHits.length > 0) {

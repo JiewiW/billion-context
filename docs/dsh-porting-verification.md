@@ -140,7 +140,7 @@ PROBE OK
 
 ## 附录：v0.1.1 实战——长会话排障报告
 
-在真实部署（DSH web profile + `acp` preset，Rectangle 项目的一个长会话）中验证时，压缩闭环暴露了 6 个问题，全部在 v0.1.1 修复（[Release v0.1.1](https://github.com/Tyan66666/billion-context/releases/tag/v0.1.1)）：
+在真实部署（DSH web profile + `acp` preset，Rectangle 项目的一个长会话）中验证时，压缩闭环暴露了 6 个问题，全部在 v0.1.1 修复（[Release v0.1.1](https://github.com/JiewiW/billion-context/releases/tag/v0.1.1)）：
 
 | # | 现象 | 根因 | 修复 |
 | --- | --- | --- | --- |

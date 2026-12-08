@@ -2,9 +2,9 @@
 
 [中文](./README.md) | [English](./README.en.md)
 
-> **📌 定位：DSH / ACP 场景定制分支**
-> 本仓库 fork 自 **[ranxianglei/billion-context](https://github.com/ranxianglei/billion-context)**（MIT 许可），在跟随上游的同时，针对 DSH / ACP 场景做上下文保真（引用保真门、用户原文保留）与 T1/T2/T3 分层压缩调优。上游是**官方统一版**，原生支持 DeepSeek Harness（同一套实现覆盖 pi / OpenCode / Claude Code 等二十多个宿主）；需要通用能力请优先使用上游版本。
-> 本分支以独立的 v0.2.x 版本线发布，不替代也不影响上游。
+> **📌 定位：面向 DeepSeek Harness 的独立 ACP 插件**
+> 本项目是 **billion-context**——为 DeepSeek Harness 提供 Active Context Pruning（ACP，模型自主决定何时压缩、压缩什么）的压缩后端插件。针对 DSH 的 durable-surface 模型做了上下文保真（引用保真门、用户原文保留）与 T1/T2/T3 分层压缩调优，并以独立版本线发布与维护。
+> 代码库早期源自 `ranxianglei/billion-context` 的 fork；历经多轮 DSH 定制后两者已显著分化，现作为**全新插件独立维护**——修复与演进都在本仓库进行，不跟随、也不替代任何其它实现。
 
 > **⚠️ 测试版声明——请勿用于生产环境**
 > 本项目（**v0.2.31**）仍处于开发中的测试版。[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 本身也处于**公开测试版**阶段。**请勿将两者用于工程化 / 生产环境**——预期会有破坏性变更与粗糙之处。
@@ -51,7 +51,7 @@
 - **长任务稳得住** —— 每一步都接着前面的成果走，关键结论持续可用、不断叠加，超长任务更容易跑完
 - **上下文始终精简** —— 每次请求都只用少量、精炼的上下文，只保留关键信息；不做大段统一压缩，细节不随之衰失，token 消耗自然更低
 
-这是 [billion-context-pi](https://github.com/ranxianglei/billion-context-pi)（Pi 编码代理适配器）在 DeepSeek Harness 上的移植：压缩内核（[acp-kernel](https://github.com/ranxianglei/acp-kernel)）原样复用，适配层针对 DSH 的 durable-surface 模型重写——经过验证的映射关系见 [docs](https://github.com/JiewiW/billion-context/tree/main/docs)。
+本插件把 ACP 带到 DeepSeek Harness：压缩内核（[acp-kernel](https://github.com/ranxianglei/acp-kernel)）作为固定版本依赖原样复用，适配层则针对 DSH 的 durable-surface 模型独立实现——经过验证的映射关系见 [docs](https://github.com/JiewiW/billion-context/tree/main/docs)。默认行为的设计基线来自 [billion-context-pi](https://github.com/ranxianglei/billion-context-pi)（Pi 编码代理适配器）。
 
 ## 安装
 
@@ -223,20 +223,20 @@ DSH 的每个模型请求都派生自其 append-only 会话日志（*surface*）
 
 - **摘要标源（模型自写摘要的框架行）**：每条压缩摘要在写入时前置 `[Model-written summary — not user words; re-verify any obligations before relying on them]`——同时写进持久化摘要事件与其 checkpoint 节点（同一份文本），投影路径对旧块幂等补框。目的：阻止模型把摘要里的义务句当成用户原话直接执行。
 - **瘦身 nudge**：压缩哲学/规则段不再随每次 nudge 重复（它们已在系统提示里）；nudge 正文只保留触发框架 + 上下文分解 + 范围表。模板路径（`config.prompts.nudge`）同样摘除这些段落。设计背景：[docs/injection-governance-design.md](docs/injection-governance-design.md)。
-- **未移植的上游能力 — `acp_rule`（永久规则层）**：上游 billion-context-pi 还有第五个模型工具 `acp_rule`（opt-in：`"rules": true`），用于在对话中途登记**能穿越压缩**的原则级提醒。本移植版尚未包含它。**内核侧阻塞已解除**：本仓 pin 已升到 acp-kernel **0.0.101**，其入口已导出完整规则 API（`RULE_TOOL_NAME` / `addRule` / `removeRule` / `clearRules` / `formatRulesForPrompt` / `formatRulesList` / `resolveRuleLimits`，来自 `dist/rules.js`），以及 `RuleRecord` / `RulesConfig` 类型与 state 里的 `rules` / `nextRuleId` 字段——剩下的是移植工作本身（第五工具 + `config.rules` 接线），不再是「没有可接的内核接口」。移植计划见 [issue #189](https://github.com/JiewiW/billion-context/issues/189)（文档兜底 → pin bump → 用内核 API 接第五工具）。过渡期变通：长期约定写入 AGENTS.md（注入行受屏障/pin 机制保护，天然穿越压缩），或经 `config.prompts.systemPrompt` 静态注入——两者都不支持会话中途登记/列举/撤销规则。
+- **尚未实现的能力 — `acp_rule`（永久规则层）**：`billion-context-pi` 提供第五个模型工具 `acp_rule`（opt-in：`"rules": true`），用于在对话中途登记**能穿越压缩**的原则级提醒。本插件尚未包含它。**内核侧阻塞已解除**：本仓 pin 已升到 acp-kernel **0.0.101**，其入口已导出完整规则 API（`RULE_TOOL_NAME` / `addRule` / `removeRule` / `clearRules` / `formatRulesForPrompt` / `formatRulesList` / `resolveRuleLimits`，来自 `dist/rules.js`），以及 `RuleRecord` / `RulesConfig` 类型与 state 里的 `rules` / `nextRuleId` 字段——剩下的是移植工作本身（第五工具 + `config.rules` 接线），不再是「没有可接的内核接口」。移植计划见 [issue #189](https://github.com/JiewiW/billion-context/issues/189)（文档兜底 → pin bump → 用内核 API 接第五工具）。过渡期变通：长期约定写入 AGENTS.md（注入行受屏障/pin 机制保护，天然穿越压缩），或经 `config.prompts.systemPrompt` 静态注入——两者都不支持会话中途登记/列举/撤销规则。
 
-## 上游项目与致谢
+## 依赖与致谢
 
-本项目是一个**移植/派生项目**，站在以下上游工作的肩膀上——全部为 MIT 许可。**衷心感谢** [ranxianglei](https://github.com/ranxianglei) 和 DeepSeek Harness 团队创建并开源这些项目：
+本项目站在以下工作的肩膀上——全部为 MIT 许可。**衷心感谢** [ranxianglei](https://github.com/ranxianglei) 和 DeepSeek Harness 团队创建并开源这些项目：
 
-| 上游项目 | 作者 | 角色 |
+| 项目 | 作者 | 角色 |
 |---|---|---|
-| **[billion-context-pi](https://github.com/ranxianglei/billion-context-pi)** | [ranxianglei](https://github.com/ranxianglei) | 本项目移植的 Pi 编码代理适配器；适配器设计、工具语义与本项目默认配置的来源 |
-| **[acp-kernel](https://github.com/ranxianglei/acp-kernel)** | [ranxianglei](https://github.com/ranxianglei) | 框架无关的上下文压缩引擎——**原样复用**（refs、blocks、tiers、nudge 决策、search、status） |
+| **[billion-context-pi](https://github.com/ranxianglei/billion-context-pi)** | [ranxianglei](https://github.com/ranxianglei) | 适配器设计、工具语义与本项目默认配置的设计来源（早期代码库由此 fork 而来） |
+| **[acp-kernel](https://github.com/ranxianglei/acp-kernel)** | [ranxianglei](https://github.com/ranxianglei) | 框架无关的上下文压缩引擎——**作为固定版本的运行时依赖原样复用**（refs、blocks、tiers、nudge 决策、search、status） |
 | **[opencode-acp](https://github.com/ranxianglei/opencode-acp)** | [ranxianglei](https://github.com/ranxianglei) | ACP（"模型决定何时压缩、压缩什么"）设计的源头 |
 | **[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)** | DeepSeek AI | 本项目所扩展的宿主平台（compaction 能力接缝、agent preset、持久化会话日志） |
 
-本项目原样复用 `acp-kernel` 的压缩内核与 `billion-context-pi` 的默认行为；DSH 适配层（会话事件投影、持久化表面事务、模型工具、nudge、配置）为本仓库原创。上游版权与许可归其各自作者所有；本项目的许可条款见 [LICENSE](LICENSE)。
+本项目的压缩内核来自 `acp-kernel`（固定版本依赖，构建时内联）；默认行为的设计基线来自 `billion-context-pi`。DSH 适配层——会话事件投影、持久化表面事务、模型工具、nudge、配置、宿主状态帧——为本仓库原创，并在本仓库独立维护。上述项目版权与许可归其各自作者所有；本项目的许可条款见 [LICENSE](LICENSE)。
 
 ## 配置
 
@@ -255,6 +255,8 @@ DSH 的每个模型请求都派生自其 append-only 会话日志（*surface*）
 | `maxOverflowRetries` | `1` | 宿主确认的上下文超窗（`CONTEXT_WINDOW_EXCEEDED`）自动抢救预算：超窗时引擎挑一段**最大且合规**的范围做一次紧急压缩（摘要是引擎自己写的标记，不调模型——请求刚被拒，本就没有模型回合可写摘要；原文都留在日志里，`search_context`/`decompress` 找得回来），然后应答宿主的 `agent/request-error` 让该请求重试。预算按请求计数，模型有进展（落一条 assistant 消息）或 agent 回到 idle 即重置；`0` 关闭这个自动动作（错误原样抛给用户）。这是 ACP 唯一的自动压缩动作——压力侧始终只 nudge、由模型决定（组合行专用，不进 settings 层；原理与取舍见 [docs/overflow-recovery-design.md](docs/overflow-recovery-design.md)） |
 | `settingsEnabled` | `true`（未配置即启用） | （可选）整体关闭运行时设置集成（组合行专用，不进 settings 层——开关不能关掉自己；关闭后组合行 `config:` 仍是唯一生效通道） |
 | `prompts` | — | （可选）自定义提示词文案：nudge / 范围表 / system prompt / 工具描述按槽位覆盖（模板 + 命名占位符，构造期校验；见上文「自定义提示词文案」与 [docs/configurable-prompts-design.md](docs/configurable-prompts-design.md)） |
+| `ambient` | `{ enabled: true, maxChars: 600 }` | （可选）宿主状态帧注入：把「每轮都在变」的宿主状态（今天：后台任务清单）作为**一条尾部注入**送进上下文，每轮重建。`maxChars` 是正文字符硬上限（默认 600 ≈ 150 token），超出截断并标 `…(truncated)`。该帧标记 `[ACP-STATE]`，**只在当前回合受保护**、跨回合可压、**绝不写入摘要**（含标记的摘要会被硬拒）。空台账时不会说「无后台任务」——`setsid`/`nohup` 起的任务在 DSH 死后仍在跑，会显式提示「DSH 侧无记录 ≠ 任务未曾发生」。详见 [docs/ambient-frame-design.md](docs/ambient-frame-design.md) |
+| `ambientProvider` | 引擎默认读 `ctx.jobs` | （可选，**组合行专用**：函数值，不进 settings 层）`(agent) => string \| null \| Promise<string \| null>`，返回状态帧的**正文**（不含标记行，标记由引擎盖）。返回 `null`/空串 = 本轮不注入。省略时引擎从宿主 `ctx.jobs` 台账取数；组合中没有该服务则不注入（不是错误）。provider 抛错只损失本轮的帧，不影响该步执行 |
 
 ## 预设（preset）
 
@@ -292,7 +294,7 @@ DSH 的每个模型请求都派生自其 append-only 会话日志（*surface*）
 ref capacity exhausted: cannot allocate beyond m99999
 ```
 
-这是上游 [acp-kernel](https://github.com/ranxianglei/acp-kernel) 的 5 位引用编号空间（`m00001`–`m99999`）被**累计**见过的消息数耗尽——引用编号在会话内只增不复用（#176 的槽复用因会让摘要里的旧 tag 静默指向另一条消息而被 #191 回退，#191 确立该不变量），与当前上下文大小无关。当时确认内核 0.0.29、本仓当时 pin 的 0.0.63、以及当时的 npm 最新版 0.0.98 全部同样命中（`refs.ts` 的 `MAX_INDEX = 99999`）。**已在 acp-kernel 0.0.101 修复**：两版 `dist/index.js` 的常量实测为 `99999` → `9999999`，本仓 v0.2.27 起 pin 到该版本——**升级到 v0.2.27 及以上即不再撞限，旧会话无需重建**。
+这是依赖的内核 [acp-kernel](https://github.com/ranxianglei/acp-kernel) 的 5 位引用编号空间（`m00001`–`m99999`）被**累计**见过的消息数耗尽——引用编号在会话内只增不复用（#176 的槽复用因会让摘要里的旧 tag 静默指向另一条消息而被 #191 回退，#191 确立该不变量），与当前上下文大小无关。当时确认内核 0.0.29、本仓当时 pin 的 0.0.63、以及当时的 npm 最新版 0.0.98 全部同样命中（`refs.ts` 的 `MAX_INDEX = 99999`）。**已在 acp-kernel 0.0.101 修复**：两版 `dist/index.js` 的常量实测为 `99999` → `9999999`，本仓 v0.2.27 起 pin 到该版本——**升级到 v0.2.27 及以上即不再撞限，旧会话无需重建**。
 
 **压缩救不回，重启也救不回**：本插件每轮把**整条日志**（含已被摘要遮蔽的部分）交给内核（T2/T3 蒸馏需要完整日志而不只是可见面——见 src/messages.ts:315 `allLogMessages` 的注释），而内核流水线的第一个节点就是 `assign-refs`，先给日志里的所有消息编号、然后才谈任何压缩决策。所以：
 

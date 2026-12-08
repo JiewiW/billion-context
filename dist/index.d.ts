@@ -33,10 +33,14 @@ import { AcpStateStore } from './state.ts';
 import { type ToolEnvironment } from './tools.ts';
 import { type AcpPrompts, type ResolvedPrompts } from './prompts.ts';
 import { type AcpWindow } from './window.ts';
+import { type AmbientConfig } from './config.ts';
 import { type SettingsCommandSurface } from './settings.ts';
 import { type PresetName } from './presets.ts';
 export { AcpStateStore } from './state.ts';
-export { kernelConfigFor, type KernelConfigInput } from './config.ts';
+export { DEFAULT_AMBIENT_MAX_CHARS, kernelConfigFor, type AmbientConfig, type KernelConfigInput } from './config.ts';
+export { composeAmbientFrame, renderAmbientBody, type AmbientJobRegistry, type AmbientJobView } from './ambient.ts';
+export { AMBIENT_FRAME_PREFIX, ambientTurnOfText, isAmbientRow } from './messages.ts';
+export { ambientGuardSeqOf } from './region.ts';
 export { PRESETS, PRESET_NAMES, isPresetName, resolvePreset, type NudgePreset, type PresetName, } from './presets.ts';
 export { ACP_SYSTEM_PROMPT, ACP_SYSTEM_PROMPT_ORDER } from './system-prompt.ts';
 export { DEFAULT_PROMPTS, DEFAULT_RESOLVED, renderSystemPrompt, renderTemplate, resolvePrompts, type AcpPrompts, type NudgePrompts, type PromptInput, type PromptOverride, type RangeTablePrompts, type ResolvedPrompts, type ToolPrompts, } from './prompts.ts';
@@ -133,6 +137,23 @@ export interface AcpConfig {
     readonly settingsEnabled?: boolean;
     /** Per-stage prompt template overrides (nudge / range table / system prompt / tool descriptions). See docs/configurable-prompts-design.md. */
     readonly prompts?: AcpPrompts;
+    /**
+     * Host-state frame (`[ACP-STATE]`) injection: a tail row rebuilt every turn
+     * from live host state (today the background-job ledger). See src/ambient.ts.
+     * Default: enabled, 600 chars.
+     */
+    readonly ambient?: AmbientConfig;
+    /**
+     * Produces the frame BODY for the current turn, or null to inject nothing this
+     * turn. Composition-layer ONLY, for the same reason `countTokens` and
+     * `prompts` are: it is a function, and the settings schema carries scalars.
+     *
+     * When omitted AND `ambient.enabled` is not false, the engine builds a default
+     * provider from the host's `ctx.jobs` service (the ledger that actually knows
+     * what is running). A composition without that service simply gets no frame —
+     * an absent service is not an error, it is "nothing to report".
+     */
+    readonly ambientProvider?: (agent: Agent) => string | null | Promise<string | null>;
 }
 export declare function resolveAcpConfig(config?: Partial<AcpConfig>): AcpConfig;
 /**
@@ -197,6 +218,14 @@ export declare class AcpCompactionEngine extends CompactionEngine {
     private settingsService;
     /** /acp-prune config read/write surface. */
     readonly settingsCommand: SettingsCommandSurface;
+    /**
+     * Host-state frame provider. Resolved ONCE at construction: an explicit
+     * `ambientProvider` wins; otherwise the `ctx.jobs` ledger is adapted when the
+     * composition provides it; otherwise null (no frame — see `AcpConfig`).
+     */
+    private readonly ambientProvider;
+    /** Hard cap on the frame body, in characters. */
+    private readonly ambientMaxChars;
     /** Per route the adapter's per-request output cap (the output reservation); null = undisclosed. */
     private readonly outputReservationCache;
     /** Per-agent context-overflow recovery budget (mirrors the host's `overflowRetries`). */
@@ -223,6 +252,20 @@ export declare class AcpCompactionEngine extends CompactionEngine {
      * exact value (they own the denominator); a failed probe keeps the raw
      * fallback.
      */
+    /**
+     * The default host-state provider: adapt the host's job ledger into a frame.
+     *
+     * `ctx.jobs` is an OPTIONAL service — a composition that never mounts a job
+     * runner has no ledger, and that is not an error (there is simply nothing
+     * running). It is read through `ctx.get` on EVERY call rather than captured
+     * once, because unrelated composition rows start concurrently: the first step
+     * can run before the jobs row is up, and a captured `undefined` would silently
+     * disable the frame for the process lifetime.
+     *
+     * Returns null (no frame) when the service is absent, when it exposes no
+     * `list`, or when the ledger has nothing to say — see renderAmbientBody.
+     */
+    private jobLedgerProvider;
     windowFor(agent: Agent): Promise<AcpWindow>;
     /**
      * Diff handler for runtime settings changes: drop the window cache when a
