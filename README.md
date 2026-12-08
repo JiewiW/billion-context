@@ -7,7 +7,7 @@
 > 代码库早期源自 `ranxianglei/billion-context` 的 fork；历经多轮 DSH 定制后两者已显著分化，现作为**全新插件独立维护**——修复与演进都在本仓库进行，不跟随、也不替代任何其它实现。
 
 > **⚠️ 测试版声明——请勿用于生产环境**
-> 本项目（**v0.2.31**）仍处于开发中的测试版。[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 本身也处于**公开测试版**阶段。**请勿将两者用于工程化 / 生产环境**——预期会有破坏性变更与粗糙之处。
+> 本项目（**v0.4.0**）仍处于开发中的测试版。[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 本身也处于**公开测试版**阶段。**请勿将两者用于工程化 / 生产环境**——预期会有破坏性变更与粗糙之处。
 
 <p align="center">
 <strong>衷心感谢以下项目——请给它们一个 ⭐：</strong>
