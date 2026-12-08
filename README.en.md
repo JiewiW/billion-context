@@ -51,7 +51,7 @@ Unlike DSH's built-in auto-compaction (which replaces a range with an automatica
 - **Long tasks hold steady** — every step builds on the results before it; key conclusions stay usable and compound, so very long tasks actually finish
 - **Context stays lean** — every request rides on a small, distilled slice of context with only the key information; no bulk compression of large ranges, so details don't decay with it — and tokens stay low
 
-This plugin brings ACP to the DeepSeek Harness: the compression core ([acp-kernel](https://github.com/ranxianglei/acp-kernel)) is reused verbatim as a pinned dependency, and the adapter layer is implemented independently against DSH's durable-surface model — see [docs](https://github.com/JiewiW/billion-context/tree/main/docs) for the verified mapping. The default-behavior design baseline comes from [billion-context-pi](https://github.com/ranxianglei/billion-context-pi) (the Pi coding-agent adapter).
+This plugin brings ACP to the DeepSeek Harness: the compression core ([acp-kernel](https://github.com/ranxianglei/acp-kernel), **in-repo under `kernel/` since v0.5.0**) is reused verbatim, and the adapter layer is implemented independently against DSH's durable-surface model — see [docs](https://github.com/JiewiW/billion-context/tree/main/docs) for the verified mapping. The default-behavior design baseline comes from [billion-context-pi](https://github.com/ranxianglei/billion-context-pi) (the Pi coding-agent adapter).
 
 ## Install
 

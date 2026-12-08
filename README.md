@@ -51,7 +51,7 @@
 - **长任务稳得住** —— 每一步都接着前面的成果走，关键结论持续可用、不断叠加，超长任务更容易跑完
 - **上下文始终精简** —— 每次请求都只用少量、精炼的上下文，只保留关键信息；不做大段统一压缩，细节不随之衰失，token 消耗自然更低
 
-本插件把 ACP 带到 DeepSeek Harness：压缩内核（[acp-kernel](https://github.com/ranxianglei/acp-kernel)）作为固定版本依赖原样复用，适配层则针对 DSH 的 durable-surface 模型独立实现——经过验证的映射关系见 [docs](https://github.com/JiewiW/billion-context/tree/main/docs)。默认行为的设计基线来自 [billion-context-pi](https://github.com/ranxianglei/billion-context-pi)（Pi 编码代理适配器）。
+本插件把 ACP 带到 DeepSeek Harness：压缩内核（[acp-kernel](https://github.com/ranxianglei/acp-kernel)，自 v0.5.0 起**内置于本仓 `kernel/`**）原样复用，适配层则针对 DSH 的 durable-surface 模型独立实现——经过验证的映射关系见 [docs](https://github.com/JiewiW/billion-context/tree/main/docs)。默认行为的设计基线来自 [billion-context-pi](https://github.com/ranxianglei/billion-context-pi)（Pi 编码代理适配器）。
 
 ## 安装
 
@@ -232,11 +232,11 @@ DSH 的每个模型请求都派生自其 append-only 会话日志（*surface*）
 | 项目 | 作者 | 角色 |
 |---|---|---|
 | **[billion-context-pi](https://github.com/ranxianglei/billion-context-pi)** | [ranxianglei](https://github.com/ranxianglei) | 适配器设计、工具语义与本项目默认配置的设计来源（早期代码库由此 fork 而来） |
-| **[acp-kernel](https://github.com/ranxianglei/acp-kernel)** | [ranxianglei](https://github.com/ranxianglei) | 框架无关的上下文压缩引擎——**作为固定版本的运行时依赖原样复用**（refs、blocks、tiers、nudge 决策、search、status） |
+| **[acp-kernel](https://github.com/ranxianglei/acp-kernel)** | [ranxianglei](https://github.com/ranxianglei) | 框架无关的上下文压缩引擎——**自 v0.5.0 起内置于本仓 `kernel/`**（`file:./kernel`，构建时经 tsup `noExternal` 内联），不再跟随外部 npm 版本（refs、blocks、tiers、nudge 决策、search、status） |
 | **[opencode-acp](https://github.com/ranxianglei/opencode-acp)** | [ranxianglei](https://github.com/ranxianglei) | ACP（"模型决定何时压缩、压缩什么"）设计的源头 |
 | **[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)** | DeepSeek AI | 本项目所扩展的宿主平台（compaction 能力接缝、agent preset、持久化会话日志） |
 
-本项目的压缩内核来自 `acp-kernel`（固定版本依赖，构建时内联）；默认行为的设计基线来自 `billion-context-pi`。DSH 适配层——会话事件投影、持久化表面事务、模型工具、nudge、配置、宿主状态帧——为本仓库原创，并在本仓库独立维护。上述项目版权与许可归其各自作者所有；本项目的许可条款见 [LICENSE](LICENSE)。
+本项目的压缩内核来自 `acp-kernel`（自 v0.5.0 起内置于 `kernel/`，构建时经 tsup 内联；此前为固定版本的外部依赖）；默认行为的设计基线来自 `billion-context-pi`。DSH 适配层——会话事件投影、持久化表面事务、模型工具、nudge、配置、宿主状态帧——为本仓库原创，并在本仓库独立维护。上述项目版权与许可归其各自作者所有；本项目的许可条款见 [LICENSE](LICENSE)。
 
 ## 配置
 

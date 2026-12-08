@@ -19,6 +19,13 @@ on:
     branches: [master]
     paths:
       - 'src/**'
+      # The kernel is IN-REPO since v0.5.0 (it used to be a tarball devDependency
+      # on JiewiW/acp-kernel). tsup inlines it into dist via noExternal, so a
+      # kernel-only change alters the shipped bundle without touching src/ —
+      # without this path the bot would leave dist stale after a kernel edit.
+      - 'kernel/src/**'
+      - 'kernel/package.json'
+      - 'kernel/tsup.config.ts'
       - 'package.json'
       - 'package-lock.json'
       - 'tsup.config.ts'

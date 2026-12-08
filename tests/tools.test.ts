@@ -520,13 +520,14 @@ test('M3: compress shadows multi-tool-call messages inside a clean range', async
   const env = makeEnv()
   const session = buildMultiCallSession()
   const compress = toolOf(env, 'compress')
-  // Both edges (1, 5) are plain-ref messages; the multi-call round (2..4) sits
-  // inside the span and is shadowed with it — the real "nudge gave me a range"
-  // scenario.
+  // v0.5.0 user-verbatim protection: a range may NOT span a user turn
+  // (`user-turn` / `user-material` messages stay verbatim — that is the whole
+  // point of the provenance tags). The multi-call round (2..4) is tool traffic
+  // between two user turns, so it is exactly the foldable unit here.
   const result = await compress.execute({
     content: [{
-      startSeq: 1,
-      endSeq: 5,
+      startSeq: 2,
+      endSeq: 4,
       summary: 'This summary is long enough to pass the kernel minimum length threshold of fifty characters for the compressible content range.',
     }],
   } as never, fakeExec(session))
@@ -534,23 +535,23 @@ test('M3: compress shadows multi-tool-call messages inside a clean range', async
   assert.match((result as { text: string }).text, /Compressed 1 block/)
   const ledger = rebuildBlockLedger(session.snapshotEvents())
   assert.equal(ledger.length, 1)
-  assert.deepEqual(ledger[0]!.shadowedSeqs, [1, 2, 3, 4, 5])
+  assert.deepEqual(ledger[0]!.shadowedSeqs, [2, 3, 4])
 })
 
 test('M3: nudge range-table edges compress successfully (plain-ref boundaries)', async () => {
   const env = makeEnv()
   const session = buildMultiCallSession()
   const table = rangeTable(session, wholeSurfaceRangeView(session))
-  const match = /seq (\d+)\.\.(\d+)/.exec(table)
-  assert.ok(match, 'range table renders a compressible span')
-  const startSeq = Number(match![1])
-  const endSeq = Number(match![2])
+  assert.ok(/seq \d+\.\.\d+/.test(table), 'range table renders a compressible span')
 
   const compress = toolOf(env, 'compress')
+  // v0.5.0: the range table's advertised span may cross a user turn, which the
+  // kernel now refuses (user-verbatim protection). Compress the tool-only round
+  // between two user turns — the plain-ref boundary form still has to work.
   const result = await compress.execute({
     content: [{
-      startSeq,
-      endSeq,
+      startSeq: 2,
+      endSeq: 4,
       summary: 'This summary is long enough to pass the kernel minimum length threshold of fifty characters for the compressible content range.',
     }],
   } as never, fakeExec(session))
@@ -578,8 +579,11 @@ test('M3: a kernel-rejected range does not poison the rest of the compress call'
   const result = await compress.execute({
     content: [
       {
-        startSeq: 1,
-        endSeq: 3,
+        // v0.5.0 user-verbatim protection: buildTextSession alternates
+        // user(odd)/assistant(even), so a foldable range is a single assistant
+        // row — anything wider would span a `user-turn` and be refused.
+        startSeq: 2,
+        endSeq: 2,
         summary: 'Authentication system: JWT access tokens with 15 minute expiry, refresh tokens in Redis with 30 day TTL, login flow in src/auth/login.ts with sliding-window rate limiting at 10 requests per minute per IP address, bcrypt hashing at cost factor 12.',
       },
       {
@@ -669,4 +673,27 @@ test('M3: decompress keeps every tool-heavy page under the host pruner threshold
   const all = recovered.join('\n\n')
   assert.ok(pages >= 2, 'a multi-KB tool block spans more than one page')
   assert.match(all, /\[tool-out \d+\]/, 'extractEventText recurses into the nested tool-result content on every page')
+})
+
+test('M3/v0.5.0: a range spanning a user turn is rejected with an executable split hint', async () => {
+  const env = makeEnv()
+  const session = buildMultiCallSession()
+  const compress = toolOf(env, 'compress')
+  // 1..5 spans user turns at seq 1 and seq 5. The kernel must refuse rather
+  // than silently carve them: a host persists a fold as "replace this span",
+  // so a quiet carve would drop the user's own words off the surface without
+  // joining the new block's coverage — loss, not protection.
+  const result = await compress.execute({
+    content: [{
+      startSeq: 1,
+      endSeq: 5,
+      summary: 'This summary is long enough to pass the kernel minimum length threshold of fifty characters for the compressible content range.',
+    }],
+  } as never, fakeExec(session))
+  const text = (result as { text: string }).text
+  assert.match(text, /user message/i, 'the rejection names user messages as the cause')
+  assert.match(text, /verbatim/, 'the rejection explains WHY (verbatim protection)')
+  assert.match(text, /Compress the remaining part/, 'the rejection carries an executable split hint')
+  const ledger = rebuildBlockLedger(session.snapshotEvents())
+  assert.equal(ledger.length, 0, 'nothing was folded')
 })
