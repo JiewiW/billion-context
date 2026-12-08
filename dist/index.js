@@ -320,7 +320,7 @@ function advanceSurvival(state, promotionThreshold) {
   }
 }
 
-// kernel/dist/chunk-DJO2EO7N.js
+// kernel/dist/chunk-OVXF3W7V.js
 var USER_VERBATIM_PROVENANCES = /* @__PURE__ */ new Set(["user-turn", "user-material"]);
 function isUserVerbatimProvenance(provenance) {
   return provenance !== void 0 && USER_VERBATIM_PROVENANCES.has(provenance);
