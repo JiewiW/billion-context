@@ -51,7 +51,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsup && tsc --emitDeclarationOnly",
-    "test": "node --import tsx --test tests/*.test.ts tests/kernel-upstream/*.test.ts"
+    "test": "node --import tsx --test tests/*.test.ts tests/kernel-upstream/*.test.ts",
+    "build:kernel": "npm --prefix kernel run build"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",

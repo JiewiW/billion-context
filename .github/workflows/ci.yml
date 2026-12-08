@@ -41,6 +41,17 @@ jobs:
         # with the 0.2.2-rc5 compat baseline. Match the local install mode.
         run: npm ci --legacy-peer-deps
 
+
+      # The kernel is IN-REPO (file:./kernel) since v0.5.0 and `kernel/dist/` is
+      # gitignored — a fresh checkout has no built entry point, so `file:` links
+      # to a package whose `main`/`types` do not exist yet. Build it before
+      # anything that resolves `acp-kernel` (typecheck, test, tsup).
+      # NOT a `prepare` script on purpose: `prepare` also runs in CONSUMERS that
+      # install this package from git, and they have no devDependencies (no
+      # tsup/tsc), so it would break every git-source install.
+      - name: Build in-repo kernel
+        run: npm run build:kernel
+
       - name: Typecheck
         run: npm run typecheck
 
