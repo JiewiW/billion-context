@@ -12889,6 +12889,7 @@ ${body}`;
 }
 
 // src/index.ts
+var COMPRESS_TOOL_NAME2 = "compress";
 var DEFAULT_CONFIG = {
   autoModelContextLimit: true,
   autoTools: true,
@@ -13005,9 +13006,31 @@ var AcpCompactionEngine = class extends CompactionEngine {
    * `agent/status:'idle'`, so turn identity (not idle) is the reliable boundary.
    * Without the turn check a crash mid-turn would pin the next turn's very
    * first request compress-only even with no nudge, deadlocking the user.
-   * Keyed by session id — the id the loop stamps on every `llm/stream` envelope.
+   * Keyed by session id.
    */
   forceCompressSessions = /* @__PURE__ */ new Map();
+  /**
+   * Live tool restrictions lifting each pinned session's compress-only state
+   * (0.5.3). Narrowing is done through `tools.restrict({ allow: ['compress'] })`
+   * on the AGENT scope, NOT by mutating the request envelope: the host freezes
+   * every loop-built request (`markAgentLoopRequest(Object.freeze(...))` in
+   * dsh-agent-loop's `buildRequest`), so writing `options.tools` in `llm/stream`
+   * throws `TypeError: Cannot assign to read only property 'tools'` BEFORE the
+   * adapter is dispatched — the model never sees the narrowed request, never
+   * calls compress, and the pin can only be cleared by the next turn boundary.
+   * The result was one dead turn per nudge instead of the intended "compress
+   * once, then carry on". `restrict()` is the host's supported lever: it filters
+   * `tools.resolve()` (the set the model actually sees) and is scoped to this
+   * agent alone. Keyed by session id; disposed on release.
+   */
+  forceCompressReleases = /* @__PURE__ */ new Map();
+  /**
+   * Drop every piece of forceCompress state for one session (pin + live tool
+   * restriction). Wired by the constructor; used by the turn-boundary cleanup
+   * so a stale pin can never narrow a new turn's first request.
+   */
+  releaseForceCompress = () => {
+  };
   /** Per provider/model route the resolved window (probe failures cached too). */
   windowCache = /* @__PURE__ */ new Map();
   /** Live settings snapshot thunk (composition → user settings layer); swapped when the settings provider attaches (installSection on ≤0.1.6 lines, volatile-ref re-read on the ≥0.1.7 forms line). */
@@ -13170,18 +13193,35 @@ var AcpCompactionEngine = class extends CompactionEngine {
         if (name === "commands") registerCommand();
       });
     }
-    ctx.on("llm/stream", (options, next) => {
-      const envelope = options;
-      if (this.config.forceCompress === "tools-only" && typeof envelope.sessionId === "string" && this.forceCompressSessions.has(envelope.sessionId) && envelope.tools !== void 0) {
-        const compress = envelope.tools.find((tool) => tool.name === "compress");
-        if (compress !== void 0) {
-          envelope.tools = [compress];
-        }
+    const applyCompressOnly = (agent) => {
+      const sessionId = agent.session.id;
+      if (this.forceCompressReleases.has(sessionId)) return;
+      const tools2 = agent.ctx.get("tools");
+      if (tools2 === void 0) return;
+      try {
+        this.forceCompressReleases.set(sessionId, tools2.restrict({ allow: [COMPRESS_TOOL_NAME2] }));
+      } catch (error) {
+        ctx.logger.warn(`billion-context: forceCompress could not narrow the toolset for session ${sessionId}: ${String(error)}`);
+        this.forceCompressSessions.delete(sessionId);
       }
-      return next();
-    });
+    };
+    const releaseCompressOnly = (sessionId) => {
+      const release = this.forceCompressReleases.get(sessionId);
+      if (release === void 0) return;
+      this.forceCompressReleases.delete(sessionId);
+      try {
+        release();
+      } catch (error) {
+        ctx.logger.warn(`billion-context: forceCompress release failed for session ${sessionId}: ${String(error)}`);
+      }
+    };
+    this.releaseForceCompress = (sessionId) => {
+      this.forceCompressSessions.delete(sessionId);
+      releaseCompressOnly(sessionId);
+    };
     ctx.on("session/event", (session, event) => {
       if (event.type === "compaction/summary" && this.forceCompressSessions.delete(session.id)) {
+        releaseCompressOnly(session.id);
         ctx.logger.info(`billion-context: forceCompress released for session ${session.id} \u2014 compress succeeded`);
       }
       if (event.type === "assistant/message") {
@@ -13206,7 +13246,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
         if (pinnedTurn !== void 0) {
           const openTurn = findOpenTurn(sessionEventsOf(session));
           if (openTurn !== null && openTurn !== pinnedTurn) {
-            this.forceCompressSessions.delete(session.id);
+            this.releaseForceCompress(session.id);
           }
         }
       }
@@ -13230,10 +13270,12 @@ var AcpCompactionEngine = class extends CompactionEngine {
       );
       if (outcome === null) return decision;
       if (this.config.forceCompress === "tools-only") {
+        const session = payload.agent.session;
         this.forceCompressSessions.set(
-          payload.agent.session.id,
-          findOpenTurn(sessionEventsOf(payload.agent.session)) ?? 0
+          session.id,
+          findOpenTurn(sessionEventsOf(session)) ?? 0
         );
+        applyCompressOnly(payload.agent);
       }
       return { kind: "enter", messages: [...decision.messages, outcome.message] };
     });

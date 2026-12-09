@@ -241,9 +241,30 @@ export declare class AcpCompactionEngine extends CompactionEngine {
      * `agent/status:'idle'`, so turn identity (not idle) is the reliable boundary.
      * Without the turn check a crash mid-turn would pin the next turn's very
      * first request compress-only even with no nudge, deadlocking the user.
-     * Keyed by session id — the id the loop stamps on every `llm/stream` envelope.
+     * Keyed by session id.
      */
     private readonly forceCompressSessions;
+    /**
+     * Live tool restrictions lifting each pinned session's compress-only state
+     * (0.5.3). Narrowing is done through `tools.restrict({ allow: ['compress'] })`
+     * on the AGENT scope, NOT by mutating the request envelope: the host freezes
+     * every loop-built request (`markAgentLoopRequest(Object.freeze(...))` in
+     * dsh-agent-loop's `buildRequest`), so writing `options.tools` in `llm/stream`
+     * throws `TypeError: Cannot assign to read only property 'tools'` BEFORE the
+     * adapter is dispatched — the model never sees the narrowed request, never
+     * calls compress, and the pin can only be cleared by the next turn boundary.
+     * The result was one dead turn per nudge instead of the intended "compress
+     * once, then carry on". `restrict()` is the host's supported lever: it filters
+     * `tools.resolve()` (the set the model actually sees) and is scoped to this
+     * agent alone. Keyed by session id; disposed on release.
+     */
+    private readonly forceCompressReleases;
+    /**
+     * Drop every piece of forceCompress state for one session (pin + live tool
+     * restriction). Wired by the constructor; used by the turn-boundary cleanup
+     * so a stale pin can never narrow a new turn's first request.
+     */
+    private releaseForceCompress;
     /** Per provider/model route the resolved window (probe failures cached too). */
     private readonly windowCache;
     /** Live settings snapshot thunk (composition → user settings layer); swapped when the settings provider attaches (installSection on ≤0.1.6 lines, volatile-ref re-read on the ≥0.1.7 forms line). */

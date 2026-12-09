@@ -299,6 +299,12 @@ export interface AcpConfig {
   readonly ambientProvider?: (agent: Agent) => string | null | Promise<string | null>
 }
 
+/**
+ * Name of the compression tool this plugin registers (`src/tools.ts`).
+ * `forceCompress: 'tools-only'` narrows an agent to exactly this tool.
+ */
+const COMPRESS_TOOL_NAME = 'compress'
+
 const DEFAULT_CONFIG: AcpConfig = {
   autoModelContextLimit: true,
   autoTools: true,
@@ -499,9 +505,30 @@ export class AcpCompactionEngine extends CompactionEngine {
    * `agent/status:'idle'`, so turn identity (not idle) is the reliable boundary.
    * Without the turn check a crash mid-turn would pin the next turn's very
    * first request compress-only even with no nudge, deadlocking the user.
-   * Keyed by session id — the id the loop stamps on every `llm/stream` envelope.
+   * Keyed by session id.
    */
   private readonly forceCompressSessions = new Map<string, number>()
+  /**
+   * Live tool restrictions lifting each pinned session's compress-only state
+   * (0.5.3). Narrowing is done through `tools.restrict({ allow: ['compress'] })`
+   * on the AGENT scope, NOT by mutating the request envelope: the host freezes
+   * every loop-built request (`markAgentLoopRequest(Object.freeze(...))` in
+   * dsh-agent-loop's `buildRequest`), so writing `options.tools` in `llm/stream`
+   * throws `TypeError: Cannot assign to read only property 'tools'` BEFORE the
+   * adapter is dispatched — the model never sees the narrowed request, never
+   * calls compress, and the pin can only be cleared by the next turn boundary.
+   * The result was one dead turn per nudge instead of the intended "compress
+   * once, then carry on". `restrict()` is the host's supported lever: it filters
+   * `tools.resolve()` (the set the model actually sees) and is scoped to this
+   * agent alone. Keyed by session id; disposed on release.
+   */
+  private readonly forceCompressReleases = new Map<string, () => void>()
+  /**
+   * Drop every piece of forceCompress state for one session (pin + live tool
+   * restriction). Wired by the constructor; used by the turn-boundary cleanup
+   * so a stale pin can never narrow a new turn's first request.
+   */
+  private releaseForceCompress: (sessionId: string) => void = () => {}
   /** Per provider/model route the resolved window (probe failures cached too). */
   private readonly windowCache = new Map<string, AcpWindow>()
   /** Live settings snapshot thunk (composition → user settings layer); swapped when the settings provider attaches (installSection on ≤0.1.6 lines, volatile-ref re-read on the ≥0.1.7 forms line). */
@@ -788,34 +815,56 @@ export class AcpCompactionEngine extends CompactionEngine {
     // an assistant tool_calls block and its tool response — strict providers
     // reject that request with HTTP 400 (issue #18).
     // ── Mechanical compression enforcement (0.5.2, forceCompress) ────────
-    // `llm/stream` sees the full request envelope just before adapter dispatch.
-    // cordis waterfall listeners share the SAME options object and `next()`
-    // takes no replacement argument, so the ONLY reliable mutation is in place.
-    // dsh-llm's GenerateOptions has no toolChoice and dsh-llm-pi-ai drops any
-    // such extra field, so narrowing `options.tools` is the sole portable lever:
-    // the model literally cannot see or call anything but compress while a
-    // session is pinned. The host rejects calls to tools absent from the list.
-    ctx.on('llm/stream', (options, next) => {
-      // Structural view of the request envelope: the host types `tools` as its
-      // ToolSchema[] and stamps `sessionId` on loop-built requests; we only need
-      // `name` and the id, so cast locally instead of widening the listener.
-      const envelope = options as unknown as { sessionId?: string; tools?: readonly { name?: string }[] }
-      if (
-        this.config.forceCompress === 'tools-only'
-        && typeof envelope.sessionId === 'string'
-        && this.forceCompressSessions.has(envelope.sessionId)
-        && envelope.tools !== undefined
-      ) {
-        const compress = envelope.tools.find((tool) => tool.name === 'compress')
-        // Keep the host's exact compress declaration (description + schema);
-        // if no compress tool is registered there is nothing to pin — leave the
-        // request untouched rather than inventing a declaration the host lacks.
-        if (compress !== undefined) {
-          (envelope as { tools: unknown }).tools = [compress]
-        }
+    // Narrowing happens through the TOOL REGISTRY, not the request envelope.
+    //
+    // Until 0.5.2 this was an `llm/stream` listener that wrote
+    // `envelope.tools = [compress]` in place. That is a hard crash on current
+    // DSH: `buildRequest` publishes the request through
+    // `markAgentLoopRequest(Object.freeze({ … tools … }))`, and cordis
+    // waterfall `next()` takes no replacement argument, so an in-place write is
+    // both the only mutation available AND an illegal one. The TypeError is
+    // thrown before the adapter dispatch (`if (!started) throw error`), so the
+    // narrowed request never reaches the model: it cannot call compress, the
+    // `compaction/summary` release never fires, and the pin survives until the
+    // next turn boundary — i.e. one dead turn per nudge instead of "compress
+    // once, then continue". (`llm/stream` is read-only by design — see this
+    // repo's AGENTS.md design decision 1.)
+    //
+    // `tools.restrict({ allow })` is the host's supported seam. It filters
+    // `tools.resolve()`, which is the exact tool set the loop hands to the model
+    // and the set `agent-loop` re-checks before executing a call, and it is
+    // scoped to the calling agent — other agents keep their full set. The
+    // restriction must be applied from the AGENT's own context (a global
+    // restriction is rejected by the host with an explicit error).
+    const applyCompressOnly = (agent: Agent): void => {
+      const sessionId = agent.session.id
+      if (this.forceCompressReleases.has(sessionId)) return
+      const tools = agent.ctx.get('tools')
+      if (tools === undefined) return
+      try {
+        this.forceCompressReleases.set(sessionId, tools.restrict({ allow: [COMPRESS_TOOL_NAME] }))
+      } catch (error) {
+        // Unknown name / unscoped context / a host without restrict(): leave the
+        // session unpinned rather than breaking the step. The nudge already told
+        // the model to compress; enforcement is a reinforcement, not the feature.
+        ctx.logger.warn(`billion-context: forceCompress could not narrow the toolset for session ${sessionId}: ${String(error)}`)
+        this.forceCompressSessions.delete(sessionId)
       }
-      return next()
-    })
+    }
+    const releaseCompressOnly = (sessionId: string): void => {
+      const release = this.forceCompressReleases.get(sessionId)
+      if (release === undefined) return
+      this.forceCompressReleases.delete(sessionId)
+      try {
+        release()
+      } catch (error) {
+        ctx.logger.warn(`billion-context: forceCompress release failed for session ${sessionId}: ${String(error)}`)
+      }
+    }
+    this.releaseForceCompress = (sessionId: string): void => {
+      this.forceCompressSessions.delete(sessionId)
+      releaseCompressOnly(sessionId)
+    }
     ctx.on('session/event', (session, event) => {
       // Release mechanical enforcement ONLY on a successful compress. The
       // compaction/summary event is the durable, authoritative "a block landed"
@@ -823,6 +872,7 @@ export class AcpCompactionEngine extends CompactionEngine {
       // so a failed/invalid compress keeps the model pinned (per spec: only a
       // SUCCESSFUL compress lifts the restriction).
       if (event.type === 'compaction/summary' && this.forceCompressSessions.delete(session.id)) {
+        releaseCompressOnly(session.id)
         ctx.logger.info(`billion-context: forceCompress released for session ${session.id} — compress succeeded`)
       }
       // An assistant message on a session that just overflowed means the retry
@@ -874,7 +924,7 @@ export class AcpCompactionEngine extends CompactionEngine {
         if (pinnedTurn !== undefined) {
           const openTurn = findOpenTurn(sessionEventsOf(session))
           if (openTurn !== null && openTurn !== pinnedTurn) {
-            this.forceCompressSessions.delete(session.id)
+            this.releaseForceCompress(session.id)
           }
         }
       }
@@ -915,17 +965,28 @@ export class AcpCompactionEngine extends CompactionEngine {
         },
       )
       if (outcome === null) return decision
-      // forceCompress: a kernel nudge fired → pin this session to compress-only
-      // for THIS turn, until a compress succeeds or the turn ends. Set BEFORE
-      // returning the nudge message, so the very request that carries the nudge
-      // is already narrowed by llm/stream (same step, later in the pipeline).
-      // Stamp the current turn so a leftover from a killed turn is recognised
-      // and cleared at the next pre-step.
+      // forceCompress: a kernel nudge fired → narrow this agent to compress-only
+      // for THIS turn, until a compress succeeds or the turn ends.
+      //
+      // TIMING (load-bearing): the host resolves the step's tool set BEFORE it
+      // dispatches `agent/pre-step` (`tools.resolve()` at dsh-agent-loop's
+      // `preStep`, then the waterfall), so the request that CARRIES the nudge
+      // still offers the full tool set — the model reads the nudge and its
+      // normal tools together. The restriction takes effect on the NEXT
+      // `tools.resolve()`, i.e. the next step of this turn. That is the intended
+      // shape: nudge first (let the model compress voluntarily), enforce on the
+      // following step if it did not.
+      //
+      // Do NOT try to shorten the lag by writing the request envelope in
+      // `llm/stream` — that object is frozen by the host and the write throws
+      // before dispatch (see the `forceCompressReleases` doc comment).
       if (this.config.forceCompress === 'tools-only') {
+        const session = payload.agent.session
         this.forceCompressSessions.set(
-          payload.agent.session.id,
-          findOpenTurn(sessionEventsOf(payload.agent.session)) ?? 0,
+          session.id,
+          findOpenTurn(sessionEventsOf(session)) ?? 0,
         )
+        applyCompressOnly(payload.agent)
       }
       return { kind: 'enter', messages: [...decision.messages, outcome.message] }
     })

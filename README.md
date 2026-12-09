@@ -7,7 +7,7 @@
 > 代码库早期源自 `ranxianglei/billion-context` 的 fork；历经多轮 DSH 定制后两者已显著分化，现作为**全新插件独立维护**——修复与演进都在本仓库进行，不跟随、也不替代任何其它实现。
 
 > **⚠️ 测试版声明——请勿用于生产环境**
-> 本项目（**v0.5.2**）仍处于开发中的测试版。[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 本身也处于**公开测试版**阶段。**请勿将两者用于工程化 / 生产环境**——预期会有破坏性变更与粗糙之处。
+> 本项目（**v0.5.3**）仍处于开发中的测试版。[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 本身也处于**公开测试版**阶段。**请勿将两者用于工程化 / 生产环境**——预期会有破坏性变更与粗糙之处。
 
 <p align="center">
 <strong>衷心感谢以下项目——请给它们一个 ⭐：</strong>
@@ -252,7 +252,7 @@ DSH 的每个模型请求都派生自其 append-only 会话日志（*surface*）
 | `autoTools` | `true` | 在 `ctx.tools` 注册四个模型工具 |
 | `autoCommand` | `true` | 在 `ctx.commands` 注册 `/acp-prune` 命令 |
 | `autoNudge` | `true` | 当内核建议时向 `agent/pre-step` 注入 nudge（运行时热调：`/acp-prune config`） |
-| `forceCompress` | `off` | （可选，v0.5.2，组合行专用）机械压缩强制档：`off` = 默认，nudge 仅建议；`tools-only` = 内核 nudge 触发后把该会话的模型工具**原地收窄到只剩 `compress`**，压缩成功落地（`compaction/summary`）即提前解锁——压缩失败、纯文本不调工具在**同一 turn 内**均保持强制。pin 绑定到**当前 turn**：新 turn 的第一个 pre-step 会清掉上一轮残留（用户手动停止 / 强制中断不会发 idle，故不能靠 idle 释放），新 turn 是否再次收窄取决于该 turn 是否再次触发 nudge——切换逻辑始终一致（nudge→收窄、成功→复位、新 turn→清空）。不提供 `tool_choice` 档（宿主 dsh-llm/pi-ai 无法交付），配置其它值构造期报错。设计、取舍与实测见 [docs/force-compress-design.md](docs/force-compress-design.md) |
+| `forceCompress` | `off` | （可选，v0.5.2，组合行专用）机械压缩强制档：`off` = 默认，nudge 仅建议；`tools-only` = 内核 nudge 触发后把该会话的模型工具**收窄到只剩 `compress`**（经宿主 `tools.restrict()`，按 agent 作用域隔离；v0.5.3 起不再改写请求 envelope——那在冻结请求上必崩），压缩成功落地（`compaction/summary`）即提前解锁——压缩失败、纯文本不调工具在**同一 turn 内**均保持强制。pin 绑定到**当前 turn**：新 turn 的第一个 pre-step 会清掉上一轮残留（用户手动停止 / 强制中断不会发 idle，故不能靠 idle 释放），新 turn 是否再次收窄取决于该 turn 是否再次触发 nudge——切换逻辑始终一致（nudge→收窄、成功→复位、新 turn→清空）。不提供 `tool_choice` 档（宿主 dsh-llm/pi-ai 无法交付），配置其它值构造期报错。设计、取舍与实测见 [docs/force-compress-design.md](docs/force-compress-design.md) |
 | `maxOverflowRetries` | `1` | 宿主确认的上下文超窗（`CONTEXT_WINDOW_EXCEEDED`）自动抢救预算：超窗时引擎挑一段**最大且合规**的范围做一次紧急压缩（摘要是引擎自己写的标记，不调模型——请求刚被拒，本就没有模型回合可写摘要；原文都留在日志里，`search_context`/`decompress` 找得回来），然后应答宿主的 `agent/request-error` 让该请求重试。预算按请求计数，模型有进展（落一条 assistant 消息）或 agent 回到 idle 即重置；`0` 关闭这个自动动作（错误原样抛给用户）。这是 ACP 唯一的自动压缩动作——压力侧始终只 nudge、由模型决定（组合行专用，不进 settings 层；原理与取舍见 [docs/overflow-recovery-design.md](docs/overflow-recovery-design.md)） |
 | `settingsEnabled` | `true`（未配置即启用） | （可选）整体关闭运行时设置集成（组合行专用，不进 settings 层——开关不能关掉自己；关闭后组合行 `config:` 仍是唯一生效通道） |
 | `prompts` | — | （可选）自定义提示词文案：nudge / 范围表 / system prompt / 工具描述按槽位覆盖（模板 + 命名占位符，构造期校验；见上文「自定义提示词文案」与 [docs/configurable-prompts-design.md](docs/configurable-prompts-design.md)） |
