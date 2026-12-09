@@ -51,6 +51,14 @@ export { DEFAULT_CONTEXT_WINDOW, detectContextWindow, projectedContextWindow, wi
 export { AlreadyCompressedRangeError, rebuildBlockLedger, resolveSurfaceRange, runCompactionTransaction, shadowedSeqsOf, findOpenTurn, assertNoActiveCompaction, blockRegistry, blockRefForSummarySeq, compactionIdsOfKernelBlocks, summarySeqOfKernelBlock, expandShadowedSeqs, hideCompressToolPair, stripOrphanedSurfaceToolMessages, type AcpBlockLedgerEntry, type CompactionTransactionInput, type ResolvedSurfaceRange, } from './region.ts';
 export { dedupeSupersededSnapshots, eventsToCoreMessages, projectEvent, surfaceCoreMessages, surfaceEventsOf, extractEventText, } from './messages.ts';
 export { ACP_SETTINGS_NAMESPACE, AcpPluginConfigSchema, AcpSettingsSchema, describeSettingsChange, filterSettingsEntry, isVolatileRef, liveSettingsFromRefs, makeSettingsCommandSurface, parseSettingValue, resolveAcpSettings, SETTINGS_KEYS, SETTING_DEFAULTS, unwrapVolatile, VOLATILE_WRITE, type AcpSettings, type AcpSettingsDescriptor, type AcpSettingsInput, type AcpSettingsService, type LegacySettingsService, type SettingsChangeEffect, type SettingsCommandSurface, type SettingsKey, } from './settings.ts';
+/**
+ * Mechanical-compression enforcement mode (0.5.2). `'off'` keeps the nudge
+ * advisory-only; `'tools-only'` pins the model's toolset to `compress` from the
+ * first nudge until one compress succeeds. A provider-level `tool_choice` mode
+ * was evaluated and REJECTED: dsh-llm's GenerateOptions has no toolChoice field
+ * and dsh-llm-pi-ai's dispatch drops it, so it cannot be delivered by a plugin.
+ */
+export type ForceCompressMode = 'off' | 'tools-only';
 export interface AcpConfig {
     /**
      * The context window used for pressure decisions, in tokens. When omitted,
@@ -119,6 +127,22 @@ export interface AcpConfig {
     readonly autoCommand: boolean;
     /** Inject the nudge into `agent/pre-step` when the kernel recommends it. Default true. */
     readonly autoNudge: boolean;
+    /**
+     * Mechanical compression enforcement (0.5.2). When the kernel decides a nudge
+     * is needed, `'tools-only'` narrows the model's visible toolset to ONLY
+     * `compress` — persistently, until a compress call SUCCEEDS. Calls to any
+     * other tool are rejected by the host as unknown, and a text-only answer
+     * changes nothing: the next request is narrowed again. Only a successful
+     * compress (a landed `compaction/summary`) releases the constraint. This is
+     * the mechanical guarantee that a flash model cannot ignore a nudge and
+     * drift into forced native compaction. Default `'off'` (nudge-only), which
+     * preserves model agency and the pre-0.5.2 behavior.
+     *
+     * Composition-layer only (not a hot-editable settings key): it changes the
+     * request envelope's tool declarations, so it must be settled before the
+     * first request, like `prompts` / `autoTools`.
+     */
+    readonly forceCompress?: ForceCompressMode;
     /**
      * How many consecutive provider-confirmed context-overflow failures one
      * agent may answer with an emergency compaction + retry before the original
@@ -208,6 +232,14 @@ export declare class AcpCompactionEngine extends CompactionEngine {
     private readonly emergencyNudges;
     /** Successful compress call ids awaiting their tool/result so the pair can be hidden. */
     private readonly compressCallIdsToHide;
+    /**
+     * Sessions currently under mechanical compression enforcement (0.5.2,
+     * `forceCompress: 'tools-only'`). A session enters on a kernel nudge and stays
+     * until a compress SUCCEEDS (a landed compaction/summary). Keyed by session id
+     * — the same id the loop stamps onto every `llm/stream` request envelope — so
+     * the nudge/pre-step side and the request-narrowing side share one source.
+     */
+    private readonly forceCompressSessions;
     /** Per provider/model route the resolved window (probe failures cached too). */
     private readonly windowCache;
     /** Live settings snapshot thunk (composition → user settings layer); swapped when the settings provider attaches (installSection on ≤0.1.6 lines, volatile-ref re-read on the ≥0.1.7 forms line). */

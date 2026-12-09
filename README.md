@@ -7,7 +7,7 @@
 > 代码库早期源自 `ranxianglei/billion-context` 的 fork；历经多轮 DSH 定制后两者已显著分化，现作为**全新插件独立维护**——修复与演进都在本仓库进行，不跟随、也不替代任何其它实现。
 
 > **⚠️ 测试版声明——请勿用于生产环境**
-> 本项目（**v0.5.1**）仍处于开发中的测试版。[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 本身也处于**公开测试版**阶段。**请勿将两者用于工程化 / 生产环境**——预期会有破坏性变更与粗糙之处。
+> 本项目（**v0.5.2**）仍处于开发中的测试版。[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 本身也处于**公开测试版**阶段。**请勿将两者用于工程化 / 生产环境**——预期会有破坏性变更与粗糙之处。
 
 <p align="center">
 <strong>衷心感谢以下项目——请给它们一个 ⭐：</strong>
@@ -46,7 +46,7 @@
 与 DSH 内置的自动压缩（用自动生成的摘要替换一段范围）不同，billion-context：
 
 - **模型驱动** —— 摘要由模型自己书写，没有第二次 LLM 摘要调用
-- **只建议、不强令** —— 自动策略只 *nudge*（提醒），是否压缩、何时压缩由模型决定（唯一的例外：provider 确认的上下文超窗会让引擎自己抢救一次——见配置表的 `maxOverflowRetries`）
+- **默认只建议、不强令** —— 自动策略默认只 *nudge*（提醒），是否压缩、何时压缩由模型决定（默认行为下唯一的例外：provider 确认的上下文超窗会让引擎自己抢救一次——见配置表的 `maxOverflowRetries`）。v0.5.2 起可用 `forceCompress: tools-only` 开启可选机械强制：nudge 触发后把模型工具收窄到只剩 `compress`，直到压缩成功落地（见配置表与设计文档）
 - **持久且可恢复** —— 压缩范围成为 checkpoint 节点，原文保留在 append-only 会话日志中；`decompress` 可恢复，`search_context` 可在块内查找
 - **长任务稳得住** —— 每一步都接着前面的成果走，关键结论持续可用、不断叠加，超长任务更容易跑完
 - **上下文始终精简** —— 每次请求都只用少量、精炼的上下文，只保留关键信息；不做大段统一压缩，细节不随之衰失，token 消耗自然更低
@@ -222,7 +222,7 @@ DSH 的每个模型请求都派生自其 append-only 会话日志（*surface*）
 | `/acp-prune` | 从命令栏执行 status / compress / decompress；status 额外展示 human-side 窗口信息（estimated context、context window 来源、压缩账本、**nudge 仲裁**——`nudge: idle/ACTIVE — reason` 及距下一次 nudge 还差多少 token，与 nudge 路径同一内核判定） |
 
 - **摘要标源（模型自写摘要的框架行）**：每条压缩摘要在写入时前置 `[Model-written summary — not user words; re-verify any obligations before relying on them]`——同时写进持久化摘要事件与其 checkpoint 节点（同一份文本），投影路径对旧块幂等补框。目的：阻止模型把摘要里的义务句当成用户原话直接执行。
-- **瘦身 nudge**：压缩哲学/规则段不再随每次 nudge 重复（它们已在系统提示里）；nudge 正文只保留触发框架 + 上下文分解 + 范围表。模板路径（`config.prompts.nudge`）同样摘除这些段落。设计背景：[docs/injection-governance-design.md](docs/injection-governance-design.md)。
+- **nudge 携带完整压缩指导（v0.5.2 恢复）**：每条 nudge 正文含 `HOW TO COMPRESS` / `KEEP VERBATIM` 指导 + 上下文分解 + 范围表——旧的"瘦身 nudge"（摘除指导段、只留框架）已撤销：真实长会话里固定前缀系统提示会在压缩后被稀释，模型看不到如何压缩而退化到丢信息的原生压缩。仅 `Compression Philosophy` 仍留在系统提示（默认 nudge 模板无该槽）。设计背景：[docs/injection-governance-design.md](docs/injection-governance-design.md)。
 - **尚未实现的能力 — `acp_rule`（永久规则层）**：`billion-context-pi` 提供第五个模型工具 `acp_rule`（opt-in：`"rules": true`），用于在对话中途登记**能穿越压缩**的原则级提醒。本插件尚未包含它。**内核侧阻塞已解除**：本仓 pin 已升到 acp-kernel **0.0.101**，其入口已导出完整规则 API（`RULE_TOOL_NAME` / `addRule` / `removeRule` / `clearRules` / `formatRulesForPrompt` / `formatRulesList` / `resolveRuleLimits`，来自 `dist/rules.js`），以及 `RuleRecord` / `RulesConfig` 类型与 state 里的 `rules` / `nextRuleId` 字段——剩下的是移植工作本身（第五工具 + `config.rules` 接线），不再是「没有可接的内核接口」。移植计划见 [issue #189](https://github.com/JiewiW/billion-context/issues/189)（文档兜底 → pin bump → 用内核 API 接第五工具）。过渡期变通：长期约定写入 AGENTS.md（注入行受屏障/pin 机制保护，天然穿越压缩），或经 `config.prompts.systemPrompt` 静态注入——两者都不支持会话中途登记/列举/撤销规则。
 
 ## 依赖与致谢
@@ -252,6 +252,7 @@ DSH 的每个模型请求都派生自其 append-only 会话日志（*surface*）
 | `autoTools` | `true` | 在 `ctx.tools` 注册四个模型工具 |
 | `autoCommand` | `true` | 在 `ctx.commands` 注册 `/acp-prune` 命令 |
 | `autoNudge` | `true` | 当内核建议时向 `agent/pre-step` 注入 nudge（运行时热调：`/acp-prune config`） |
+| `forceCompress` | `off` | （可选，v0.5.2，组合行专用）机械压缩强制档：`off` = 默认，nudge 仅建议；`tools-only` = 内核 nudge 触发后把该会话的模型工具**原地收窄到只剩 `compress`**，直到压缩成功落地（`compaction/summary`）或干净轮次边界（agent idle）才解锁——压缩失败、纯文本不调工具均保持强制。不提供 `tool_choice` 档（宿主 dsh-llm/pi-ai 无法交付），配置其它值构造期报错。设计、取舍与实测见 [docs/force-compress-design.md](docs/force-compress-design.md) |
 | `maxOverflowRetries` | `1` | 宿主确认的上下文超窗（`CONTEXT_WINDOW_EXCEEDED`）自动抢救预算：超窗时引擎挑一段**最大且合规**的范围做一次紧急压缩（摘要是引擎自己写的标记，不调模型——请求刚被拒，本就没有模型回合可写摘要；原文都留在日志里，`search_context`/`decompress` 找得回来），然后应答宿主的 `agent/request-error` 让该请求重试。预算按请求计数，模型有进展（落一条 assistant 消息）或 agent 回到 idle 即重置；`0` 关闭这个自动动作（错误原样抛给用户）。这是 ACP 唯一的自动压缩动作——压力侧始终只 nudge、由模型决定（组合行专用，不进 settings 层；原理与取舍见 [docs/overflow-recovery-design.md](docs/overflow-recovery-design.md)） |
 | `settingsEnabled` | `true`（未配置即启用） | （可选）整体关闭运行时设置集成（组合行专用，不进 settings 层——开关不能关掉自己；关闭后组合行 `config:` 仍是唯一生效通道） |
 | `prompts` | — | （可选）自定义提示词文案：nudge / 范围表 / system prompt / 工具描述按槽位覆盖（模板 + 命名占位符，构造期校验；见上文「自定义提示词文案」与 [docs/configurable-prompts-design.md](docs/configurable-prompts-design.md)） |

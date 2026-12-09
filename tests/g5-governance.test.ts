@@ -1,16 +1,19 @@
 /**
  * g5-governance.test.ts — B3 (structured loss-prevention basis: verified
- * readings) and B6 (slim nudge) regression coverage.
+ * readings) and nudge-guidance regression coverage.
  *
- * Post-review state (maintainer review of #132, 2026-09-11):
+ * Post-review state (maintainer review of #132, 2026-09-11; updated 0.5.2):
  * - B3's `verifiedReadings` ride inside the rawOutput block-ledger payload
  *   (issue #141 discipline: NO top-level members on compaction/summary) and
  *   must stay readable back through `verifiedReadingsOf` AND through the raw
  *   payload decode itself.
- * - B6 strips the philosophy/rules blocks out of every nudge (they live once
- *   in the system prompt and tool descriptions). The assertions pin REAL
- *   rendered nudge substrings instead of round-tripping the same imported
- *   constants the stripper removes (a tautology that could never fail).
+ * - 0.5.2 REVERSED the B6 "slim nudge" decision: the B6 premise (guidance lives
+ *   in the one-shot system prompt, so repeating it in every nudge is waste)
+ *   failed in long flash-model sessions — the fixed-prefix system prompt gets
+ *   diluted after hundreds of steps and T2/T3 escalation stops being honored.
+ *   HOW TO COMPRESS now rides in EVERY nudge, the only channel that fires at
+ *   the exact moment a compression decision is needed. Assertions pin REAL
+ *   rendered nudge substrings, not round-trips through the same constants.
  * - All log access goes through the seam API (`sessionEventsOf` /
  *   `eventAtOf`) — dsh-session 0.1.5 exposes no `.events` getter.
  */
@@ -63,7 +66,7 @@ test('B3-3 非摘要事件读面防御：空数组而非抛', () => {
   assert.deepEqual(verifiedReadingsOf(nonSummary), [])
 })
 
-test('B6-1 nudge 正文（不含范围表）≤300 B', () => {
+test('G2-1 nudge 带 imperative 框 + 上下文分解', () => {
   const session = buildTextSession(12)
   const decision: NudgeDecision = {
     shouldInject: true,
@@ -76,17 +79,12 @@ test('B6-1 nudge 正文（不含范围表）≤300 B', () => {
     contextBreakdown: { system: 1000, tool: 2000, summaries: 0, code: 0, text: 3000 },
   } as never
   const text = buildNudgeText(decision, false, session, wholeSurfaceRangeView(session))
-  const body = text.split('Surface:')[0]!.trim()
-  // v0.2.29：imperative 文案比旧 advisory 效率框长（含 NOT optional / 延迟后果），
-  // 上限从 300B 放宽到 500B，仍远小于旧的 6KB 哲学+规则复读。
-  assert.ok(Buffer.byteLength(body, 'utf8') <= 500, `正文=${Buffer.byteLength(body, 'utf8')}B ≤ 500B`)
-  assert.match(body, /COMPRESSION REQUIRED/, '仍保留「该压缩了」的 imperative 框')
+  assert.match(text, /COMPRESSION REQUIRED/, '仍保留「该压缩了」的 imperative 框')
+  assert.ok(text.includes('Context breakdown:'), 'nudge 仍带上下文分解行')
 })
 
-test('B6-2 哲学段与规则段移出 nudge、仍留在系统提示里（移出≠删除）', () => {
-  assert.ok(ACP_SYSTEM_PROMPT.includes('Compression Philosophy:'), '系统提示保留哲学段')
-  assert.ok(ACP_SYSTEM_PROMPT.includes('HOW TO COMPRESS'), '系统提示保留压缩规则')
-  // Pinned against the REAL rendered output — a round-trip through the very constants the stripper removes could never fail.
+test('G2-2 HOW TO COMPRESS 指导随每条 nudge 注入（0.5.2 恢复，长会话 flash 模型需要）', () => {
+  assert.ok(ACP_SYSTEM_PROMPT.includes('HOW TO COMPRESS'), '系统提示仍保留压缩规则')
   const session = buildTextSession(12)
   const decision: NudgeDecision = {
     shouldInject: true,
@@ -100,19 +98,17 @@ test('B6-2 哲学段与规则段移出 nudge、仍留在系统提示里（移出
   } as never
   const text = buildNudgeText(decision, false, session, wholeSurfaceRangeView(session))
   assert.match(text, /COMPRESSION REQUIRED/, 'nudge 仍带 imperative 压缩框')
-  assert.ok(text.includes('Context breakdown:'), 'nudge 仍带上下文分解行')
-  assert.equal(text.includes('Compression Philosophy:'), false, '哲学段已从 nudge 摘除')
-  assert.equal(text.includes('HOW TO COMPRESS'), false, '压缩规则已从 nudge 摘除')
+  assert.ok(text.includes('HOW TO COMPRESS'), '压缩指导已随 nudge 注入')
+  assert.ok(text.includes('KEEP VERBATIM'), 'HOW TO COMPRESS 的核心规则段完整出现')
+  // 哲学段仍只在系统提示里（生效模板不含 {philosophy}），nudge 不必复读
+  assert.equal(text.includes('Compression Philosophy:'), false, '哲学段不复读（仅指导规则段跟随 nudge）')
 })
 
-test('B6-4 模板路径（宿主覆盖任一 nudge 槽）同样摘指引段（独立复核发现的软缺口）', () => {
+test('G2-4 模板路径（宿主覆盖任一 nudge 槽）同样带指引段', () => {
   const session = buildTextSession(12)
   const prompts = resolvePrompts({ nudge: { tip: '自定义尾注' } })
   const text = buildNudgeText({ shouldInject: true, reason: 'probe', compressibleRanges: [], tierTargetBlocks: [], contextUsage: 0.5, tier: null, contextBreakdown: { system: 1000, tool: 2000, summaries: 0, code: 0, text: 3000 } } as never, false, session, wholeSurfaceRangeView(session), prompts)
-  const body = text.split('Surface:')[0]!.trim()
-  assert.equal(text.includes('Compression Philosophy:'), false, '模板路径也不含哲学段')
-  assert.equal(text.includes('HOW TO COMPRESS'), false, '模板路径也不含规则段')
-  assert.ok(Buffer.byteLength(body, 'utf8') <= 500, `模板路径正文=${Buffer.byteLength(body, 'utf8')}B ≤ 500B（v0.2.29 imperative 文案放宽）`)
+  assert.ok(text.includes('HOW TO COMPRESS'), '模板路径也带压缩指导')
   assert.ok(text.includes('自定义尾注'), '宿主自定义槽位仍生效')
 })
 

@@ -12,7 +12,16 @@ import { AcpStateStore } from './state.ts';
 import { type KernelRangeView, type MediaPriceOf } from './region.ts';
 import { type KernelConfigInput } from './config.ts';
 import { type ResolvedPrompts } from './prompts.ts';
-export declare function stripNudgeGuidance(text: string): string;
+/**
+ * Guidance (COMPRESS_PHILOSOPHY / HOW_TO_COMPRESS_RULES / TIER2_DISTILL_RULES /
+ * TIER3_CONDENSE_RULES) now rides in EVERY nudge. The former B6 "slim nudge"
+ * step stripped these four blocks out to save ~6 KB per nudge, on the premise
+ * that they already live in the system prompt. Long-session evidence disproved
+ * that premise: the system prompt is a fixed prefix injected once, so a flash
+ * model stops honoring T2/T3 escalation after a few hundred steps. The nudge is
+ * the only channel that fires exactly when a compression decision is needed,
+ * so its guidance must be present. Restored in 0.5.2 (see CHANGELOG).
+ */
 /** Kernel inputs the nudge path shares with the compress tool. */
 export interface NudgeEnvironment extends KernelConfigInput {
     readonly kernel: CompressionCore;

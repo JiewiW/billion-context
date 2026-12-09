@@ -57,12 +57,17 @@ PR 原设计：`agent/pre-step` 时，若注入帧（agent-instructions / skill-
 - 读取面：`verifiedReadingsOf(event)`（src/region.ts）= `decodeAcpBlockLedger(data.rawOutput).verifiedReadings ?? data.verifiedReadings`（legacy 顶层回退），`Array.isArray` 守卫、永不抛错（非摘要事件返回 `[]`）。`rebuildBlockLedger` 同步提取进 `AcpBlockLedgerEntry.verifiedReadings`。
 - **可读性（评审 fix #6）**：compress 结果按块回显 `, verified: <a; b>`（仅非空时），否则该数据模型可见但永不被看见——纯负债。
 
-## 4. B6 —— nudge 瘦身
+## 4. B6 —— nudge 瘦身（v0.5.2 已撤销，记录保留作教训）
 
-- `src/nudge.ts` 导出 `stripNudgeGuidance(text)`：摘除 `COMPRESS_PHILOSOPHY` / `HOW_TO_COMPRESS_RULES` / `TIER2_DISTILL_RULES` / `TIER3_CONDENSE_RULES` 四段（这些已在系统提示里，每次 nudge 重复一遍纯属浪费），随后折叠多余空行并 trim。
-- kernel 默认路径（`adaptKernelNudgeToSeq`）与模板路径（`renderNudgeFromTemplates`）都应用——模板槽位由宿主覆盖时同样生效（独立复核发现的软缺口，B6-4 测试锁定）。
-- 实测（probe，12 节点会话）：正文（`Surface:` 之前）≈ 224 字节 ≤ 300 预算；触发框架句与 `Context breakdown:` 保留。
-- 测试纪律：断言 pin **真实渲染输出**的子串（框架句、breakdown 存在；哲学/规则缺席），不用"用常量拼输入再断言常量被摘掉"的同义反复形式。
+> **状态：0.5.2 REVERSED。** 下面描述的 `stripNudgeGuidance` 已从 `src/nudge.ts` 移除，nudge 正文重新携带 `HOW TO COMPRESS` / `KEEP VERBATIM` 指导。撤销原因：真实 122868 行 flash 会话实证——固定前缀的系统提示会在长会话与原生 compaction 后被稀释，模型执行 nudge 时"如何压缩"的指令已在超长上下文中变得不可见；四次 `COMPRESSION REQUIRED` nudge 都带 urgency/breakdown/ranges 却没有压缩指导，导致模型要么忽略、要么退化到宿主原生压缩。重复指导是**承载语义的**，不是浪费。
+
+历史方案（已废弃，勿再实现）：
+
+- 曾由 `src/nudge.ts` 导出 `stripNudgeGuidance(text)`：摘除 `COMPRESS_PHILOSOPHY` / `HOW_TO_COMPRESS_RULES` / `TIER2_DISTILL_RULES` / `TIER3_CONDENSE_RULES` 四段，随后折叠多余空行并 trim。
+- 曾同时应用于 kernel 默认路径（`adaptKernelNudgeToSeq`）与模板路径（`renderNudgeFromTemplates`），模板槽位被宿主覆盖时同样生效（B6-4 测试锁定）。
+- 当时实测（probe，12 节点会话）：正文（`Surface:` 之前）≈ 224 字节 ≤ 300 预算；触发框架句与 `Context breakdown:` 保留——字节省下了，但指导丢了。
+
+现行纪律：`COMPRESS_PHILOSOPHY` 仍只留在系统提示（默认 nudge 模板无 `{philosophy}` 槽），但 `HOW TO COMPRESS` / `KEEP VERBATIM` 必须出现在每条 nudge 正文里。测试断言 pin **真实渲染输出**的子串（框架句、breakdown、指导存在；`Compression Philosophy:` 缺席），不用"用常量拼输入再断言常量被摘掉"的同义反复形式。详见 AGENTS.md rule 18(c)。
 
 ## 5. Skill 目录保护（issue #185）
 

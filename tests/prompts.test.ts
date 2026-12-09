@@ -100,17 +100,16 @@ test('M4/prompts 1: default system prompt contains key sections in correct order
   assert.ok(!rendered.includes('Nothing forces you'), 'no "Nothing forces you" language')
 })
 
-test('M4/prompts 2: default normal nudge — imperative frame + tip, guidance moved OUT (B6, v0.2.29)', () => {
+test('M4/prompts 2: default normal nudge — imperative frame + guidance + tip (0.5.2)', () => {
   const session = buildTextSession(4)
   const text = buildNudgeText(fakeDecision(7, false), false, session, wholeSurfaceRangeView(session))
   // Frame: v0.2.29 imperative 文案（{pct} 代入 contextUsage）——不再自称 advisory
   assert.ok(text.startsWith('COMPRESSION REQUIRED — context usage is at 7%. Compress consumed ranges NOW'), 'frame starts with imperative compression-required note')
   assert.ok(!text.includes('not an overflow warning'), 'no advisory "not an overflow warning" language')
-  // B6（2026-09-08 方案 §4 B6）：哲学段与压缩规则段移出 nudge（已住系统提示/工具描述），
-  // 每拍复读同一份 6 KB 文本=重复计费。nudge 只留「该压缩了 + 压缩哪些」。
-  assert.ok(!text.includes('Compression Philosophy:'), '哲学段不在 nudge（B6）')
-  assert.ok(!text.includes('HOW TO COMPRESS'), '压缩规则段不在 nudge（B6）')
-  assert.ok(!text.includes('KEEP VERBATIM'), 'KEEP VERBATIM 不在 nudge（B6）')
+  // 0.5.2：HOW TO COMPRESS 指导随每条 nudge 注入（长会话 flash 模型需要）；哲学段仍只在系统提示
+  assert.ok(!text.includes('Compression Philosophy:'), '哲学段不在 nudge（只在系统提示）')
+  assert.ok(text.includes('HOW TO COMPRESS'), '压缩指导随 nudge 注入（0.5.2 恢复）')
+  assert.ok(text.includes('KEEP VERBATIM'), 'KEEP VERBATIM 规则段随 nudge 注入')
   // Tip at end (v0.2.29 统一模板路径：批量提示走 config.prompts.nudge.tip)
   assert.ok(text.endsWith('💡 Compress all ranges in one call (pass multiple content entries: `content: [{...}, {...}]`).'), 'tip at end')
 })
@@ -121,7 +120,7 @@ test('M4/prompts 2b: default nudge renders through the template path (seq table,
   const session = buildTextSession(12)
   const text = buildNudgeText(fakeDecision(50, false), false, session, wholeSurfaceRangeView(session))
   assert.ok(text.startsWith('COMPRESSION REQUIRED — context usage is at 50%.'), 'imperative frame')
-  assert.ok(!text.includes('HOW TO COMPRESS'), 'B6：规则段不在 nudge')
+  assert.ok(text.includes('HOW TO COMPRESS'), '0.5.2：规则段随 nudge 注入')
   assert.ok(text.endsWith('💡 Compress all ranges in one call (pass multiple content entries: `content: [{...}, {...}]`).'), 'default tip at end')
   assert.ok(!text.includes('m00150'), 'kernel ref range sample gone')
   assert.ok(text.includes('exact surface seqs — usable as-is'), 'seq-dialect title injected')
@@ -156,10 +155,10 @@ test('M4/prompts 3: default emergency nudge — ⚠️ imperative frame + seq ex
   const text = buildNudgeText(fakeDecision(96, true), true, session, wholeSurfaceRangeView(session))
   // Frame: v0.2.29 imperative emergency 文案（{pct} 代入 96）
   assert.ok(text.startsWith('⚠️ CRITICAL CONTEXT PRESSURE — usage is at 96%. STOP what you are doing'), 'emergency frame starts with critical pressure')
-  assert.ok(!text.includes('Compression Philosophy:'), 'B6：哲学段不在 emergency nudge')
+  assert.ok(!text.includes('Compression Philosophy:'), '哲学段不在 emergency nudge（只在系统提示）')
   assert.ok(!text.includes('choice and timing are yours'), 'no "choice and timing are yours"')
-  assert.ok(!text.includes('HOW TO COMPRESS'), 'B6：规则段不在 emergency nudge')
-  assert.ok(!text.includes('KEEP VERBATIM'), 'B6：KEEP VERBATIM 不在 emergency nudge')
+  assert.ok(text.includes('HOW TO COMPRESS'), '0.5.2：规则段也随 emergency nudge 注入')
+  assert.ok(text.includes('KEEP VERBATIM'), '0.5.2：KEEP VERBATIM 也随 emergency nudge 注入')
   // Ref-ID example replaced with the seq example
   assert.ok(!text.includes('startId'), 'no ref-ID startId in the emergency example')
   assert.ok(text.includes('compress({ content: [{ startSeq, endSeq, summary }] })'), 'seq example replaces the ref-ID example')
@@ -280,10 +279,9 @@ test('M4/prompts 5e: liveness-aware compression carriers ship in the range-table
   // issue #149: compressing an in-progress span dropped live task state
   // (where you are / open TODOs, ruled-out paths, ready artifacts + their
   // locations), so the model re-ran consumed work after the summary replaced
-  // it. Two engine-owned carriers now guard it — the slim nudge no longer
-  // carries the full rule set (B6), so the point-of-action cue lives right
-  // under the ranges (footer) and the load-bearing one-time guidance (system
-  // prompt) names the handoff explicitly.
+  // it. Two engine-owned carriers guard it — the point-of-action cue lives
+  // right under the ranges (footer) and the system prompt names the handoff
+  // explicitly. Since 0.5.2 the HOW TO COMPRESS rules also ride in every nudge.
   const rendered = renderSystemPrompt(resolvePrompts())
   assert.ok(
     rendered.includes('A mid-task compression must also hand off STATE, not just facts'),

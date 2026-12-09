@@ -4,7 +4,7 @@
 
 > **✅ Maintained** — this is the project repository: [JiewiW/billion-context](https://github.com/JiewiW/billion-context). Bug fixes, features and releases land here. The codebase began as a fork of `ranxianglei/billion-context` in its early days; after extensive DSH-specific work the two have diverged and this is maintained as a standalone plugin.
 
-> **⚠️ Beta** — this project (v0.5.1) and the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) are both in **public beta**: do not use in engineering / production environments.
+> **⚠️ Beta** — this project (v0.5.2) and the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) are both in **public beta**: do not use in engineering / production environments.
 
 Model-driven context management (Active Context Pruning / ACP) for the DeepSeek Harness. Its design derives from [billion-context-pi](https://github.com/ranxianglei/billion-context-pi), and it depends on the compression core ([acp-kernel](https://github.com/ranxianglei/acp-kernel)), used verbatim as a pinned dependency.
 

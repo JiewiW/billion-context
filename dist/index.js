@@ -320,7 +320,7 @@ function advanceSurvival(state, promotionThreshold) {
   }
 }
 
-// kernel/dist/chunk-OVXF3W7V.js
+// kernel/dist/chunk-DJO2EO7N.js
 var USER_VERBATIM_PROVENANCES = /* @__PURE__ */ new Set(["user-turn", "user-material"]);
 function isUserVerbatimProvenance(provenance) {
   return provenance !== void 0 && USER_VERBATIM_PROVENANCES.has(provenance);
@@ -11291,12 +11291,6 @@ Host state frames marked [ACP-STATE] are transient and rebuilt every turn: their
 var DEFAULT_RESOLVED = DEFAULT_PROMPTS;
 
 // src/nudge.ts
-var GUIDANCE_BLOCKS = [COMPRESS_PHILOSOPHY, HOW_TO_COMPRESS_RULES, TIER2_DISTILL_RULES, TIER3_CONDENSE_RULES];
-function stripNudgeGuidance(text) {
-  let out = text;
-  for (const block of GUIDANCE_BLOCKS) out = out.split(block).join("");
-  return out.replace(/\n{3,}/g, "\n\n").trim();
-}
 function resolveTokenCount(agent, coreMessages) {
   const projections = agent.ctx?.get?.("sessionProjections");
   const projected = projections?.snapshot?.(agent.session)?.values?.contextPressure?.projectedTokens;
@@ -11485,7 +11479,7 @@ function renderNudgeFromTemplates(nudge, emergency, session, kernelView, prompts
     parts.push(rangeTable(session, kernelView, prompts, mediaPriceOf));
   }
   if (prompts.nudge.tip !== "") parts.push("", CONTENT_FORM_NOTE, "", prompts.nudge.tip);
-  return stripNudgeGuidance(parts.join("\n"));
+  return parts.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 // src/window.ts
@@ -12900,6 +12894,7 @@ var DEFAULT_CONFIG = {
   autoTools: true,
   autoCommand: true,
   autoNudge: true,
+  forceCompress: "off",
   // Same default as the host's compaction-basic policy: one owned retry per
   // unrelieved overflow, then the original error is preserved.
   maxOverflowRetries: 1,
@@ -12925,6 +12920,9 @@ function latestAmbientTextOf(session) {
 function resolveAcpConfig(config = {}) {
   const resolved = resolvePresetThresholds({ ...DEFAULT_CONFIG, ...config }, config);
   assertNudgeThresholdOrder(resolved);
+  if (resolved.forceCompress !== "off" && resolved.forceCompress !== "tools-only") {
+    throw new Error(`forceCompress must be 'off' or 'tools-only' (got ${JSON.stringify(resolved.forceCompress)})`);
+  }
   const maxOverflowRetries = resolved.maxOverflowRetries ?? 1;
   if (!Number.isInteger(maxOverflowRetries) || maxOverflowRetries < 0) {
     throw new Error(`maxOverflowRetries must be a non-negative integer (got ${maxOverflowRetries})`);
@@ -12998,6 +12996,14 @@ var AcpCompactionEngine = class extends CompactionEngine {
   emergencyNudges = /* @__PURE__ */ new Map();
   /** Successful compress call ids awaiting their tool/result so the pair can be hidden. */
   compressCallIdsToHide = /* @__PURE__ */ new Set();
+  /**
+   * Sessions currently under mechanical compression enforcement (0.5.2,
+   * `forceCompress: 'tools-only'`). A session enters on a kernel nudge and stays
+   * until a compress SUCCEEDS (a landed compaction/summary). Keyed by session id
+   * — the same id the loop stamps onto every `llm/stream` request envelope — so
+   * the nudge/pre-step side and the request-narrowing side share one source.
+   */
+  forceCompressSessions = /* @__PURE__ */ new Set();
   /** Per provider/model route the resolved window (probe failures cached too). */
   windowCache = /* @__PURE__ */ new Map();
   /** Live settings snapshot thunk (composition → user settings layer); swapped when the settings provider attaches (installSection on ≤0.1.6 lines, volatile-ref re-read on the ≥0.1.7 forms line). */
@@ -13160,7 +13166,20 @@ var AcpCompactionEngine = class extends CompactionEngine {
         if (name === "commands") registerCommand();
       });
     }
+    ctx.on("llm/stream", (options, next) => {
+      const envelope = options;
+      if (this.config.forceCompress === "tools-only" && typeof envelope.sessionId === "string" && this.forceCompressSessions.has(envelope.sessionId) && envelope.tools !== void 0) {
+        const compress = envelope.tools.find((tool) => tool.name === "compress");
+        if (compress !== void 0) {
+          envelope.tools = [compress];
+        }
+      }
+      return next();
+    });
     ctx.on("session/event", (session, event) => {
+      if (event.type === "compaction/summary" && this.forceCompressSessions.delete(session.id)) {
+        ctx.logger.info(`billion-context: forceCompress released for session ${session.id} \u2014 compress succeeded`);
+      }
       if (event.type === "assistant/message") {
         const overflowAgent = this.overflowSessions.get(session);
         if (overflowAgent !== void 0) {
@@ -13196,6 +13215,9 @@ var AcpCompactionEngine = class extends CompactionEngine {
         }
       );
       if (outcome === null) return decision;
+      if (this.config.forceCompress === "tools-only") {
+        this.forceCompressSessions.add(payload.agent.session.id);
+      }
       return { kind: "enter", messages: [...decision.messages, outcome.message] };
     });
     ctx.on("agent/pre-step", async (payload, next) => {
@@ -13226,6 +13248,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
       if (status !== "idle") return;
       this.overflowRetries.delete(agent);
       this.overflowSessions.delete(agent.session);
+      this.forceCompressSessions.delete(agent.session.id);
     });
     ctx.on("agent/request-error", async ({ agent, failure, signal }, next) => {
       if (failure.code !== CONTEXT_WINDOW_EXCEEDED_CODE || signal.aborted) return next();

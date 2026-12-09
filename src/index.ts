@@ -169,6 +169,15 @@ export {
   type SettingsKey,
 } from './settings.ts'
 
+/**
+ * Mechanical-compression enforcement mode (0.5.2). `'off'` keeps the nudge
+ * advisory-only; `'tools-only'` pins the model's toolset to `compress` from the
+ * first nudge until one compress succeeds. A provider-level `tool_choice` mode
+ * was evaluated and REJECTED: dsh-llm's GenerateOptions has no toolChoice field
+ * and dsh-llm-pi-ai's dispatch drops it, so it cannot be delivered by a plugin.
+ */
+export type ForceCompressMode = 'off' | 'tools-only'
+
 export interface AcpConfig {
   /**
    * The context window used for pressure decisions, in tokens. When omitted,
@@ -238,6 +247,22 @@ export interface AcpConfig {
   /** Inject the nudge into `agent/pre-step` when the kernel recommends it. Default true. */
   readonly autoNudge: boolean
   /**
+   * Mechanical compression enforcement (0.5.2). When the kernel decides a nudge
+   * is needed, `'tools-only'` narrows the model's visible toolset to ONLY
+   * `compress` — persistently, until a compress call SUCCEEDS. Calls to any
+   * other tool are rejected by the host as unknown, and a text-only answer
+   * changes nothing: the next request is narrowed again. Only a successful
+   * compress (a landed `compaction/summary`) releases the constraint. This is
+   * the mechanical guarantee that a flash model cannot ignore a nudge and
+   * drift into forced native compaction. Default `'off'` (nudge-only), which
+   * preserves model agency and the pre-0.5.2 behavior.
+   *
+   * Composition-layer only (not a hot-editable settings key): it changes the
+   * request envelope's tool declarations, so it must be settled before the
+   * first request, like `prompts` / `autoTools`.
+   */
+  readonly forceCompress?: ForceCompressMode
+  /**
    * How many consecutive provider-confirmed context-overflow failures one
    * agent may answer with an emergency compaction + retry before the original
    * error is preserved (mirrors compaction-basic's `maxOverflowRetries`;
@@ -279,6 +304,7 @@ const DEFAULT_CONFIG: AcpConfig = {
   autoTools: true,
   autoCommand: true,
   autoNudge: true,
+  forceCompress: 'off',
   // Same default as the host's compaction-basic policy: one owned retry per
   // unrelieved overflow, then the original error is preserved.
   maxOverflowRetries: 1,
@@ -320,6 +346,9 @@ function latestAmbientTextOf(session: Session): string | null {
 export function resolveAcpConfig(config: Partial<AcpConfig> = {}): AcpConfig {
   const resolved = resolvePresetThresholds({ ...DEFAULT_CONFIG, ...config }, config)
   assertNudgeThresholdOrder(resolved)
+  if (resolved.forceCompress !== 'off' && resolved.forceCompress !== 'tools-only') {
+    throw new Error(`forceCompress must be 'off' or 'tools-only' (got ${JSON.stringify(resolved.forceCompress)})`)
+  }
   const maxOverflowRetries = resolved.maxOverflowRetries ?? 1
   if (!Number.isInteger(maxOverflowRetries) || maxOverflowRetries < 0) {
     throw new Error(`maxOverflowRetries must be a non-negative integer (got ${maxOverflowRetries})`)
@@ -461,6 +490,14 @@ export class AcpCompactionEngine extends CompactionEngine {
   private readonly emergencyNudges = new Map<string, { turn: number; count: number }>()
   /** Successful compress call ids awaiting their tool/result so the pair can be hidden. */
   private readonly compressCallIdsToHide = new Set<string>()
+  /**
+   * Sessions currently under mechanical compression enforcement (0.5.2,
+   * `forceCompress: 'tools-only'`). A session enters on a kernel nudge and stays
+   * until a compress SUCCEEDS (a landed compaction/summary). Keyed by session id
+   * — the same id the loop stamps onto every `llm/stream` request envelope — so
+   * the nudge/pre-step side and the request-narrowing side share one source.
+   */
+  private readonly forceCompressSessions = new Set<string>()
   /** Per provider/model route the resolved window (probe failures cached too). */
   private readonly windowCache = new Map<string, AcpWindow>()
   /** Live settings snapshot thunk (composition → user settings layer); swapped when the settings provider attaches (installSection on ≤0.1.6 lines, volatile-ref re-read on the ≥0.1.7 forms line). */
@@ -746,7 +783,44 @@ export class AcpCompactionEngine extends CompactionEngine {
     // the result), so leaving the pair visible would put a user message between
     // an assistant tool_calls block and its tool response — strict providers
     // reject that request with HTTP 400 (issue #18).
+    // ── Mechanical compression enforcement (0.5.2, forceCompress) ────────
+    // `llm/stream` sees the full request envelope just before adapter dispatch.
+    // cordis waterfall listeners share the SAME options object and `next()`
+    // takes no replacement argument, so the ONLY reliable mutation is in place.
+    // dsh-llm's GenerateOptions has no toolChoice and dsh-llm-pi-ai drops any
+    // such extra field, so narrowing `options.tools` is the sole portable lever:
+    // the model literally cannot see or call anything but compress while a
+    // session is pinned. The host rejects calls to tools absent from the list.
+    ctx.on('llm/stream', (options, next) => {
+      // Structural view of the request envelope: the host types `tools` as its
+      // ToolSchema[] and stamps `sessionId` on loop-built requests; we only need
+      // `name` and the id, so cast locally instead of widening the listener.
+      const envelope = options as unknown as { sessionId?: string; tools?: readonly { name?: string }[] }
+      if (
+        this.config.forceCompress === 'tools-only'
+        && typeof envelope.sessionId === 'string'
+        && this.forceCompressSessions.has(envelope.sessionId)
+        && envelope.tools !== undefined
+      ) {
+        const compress = envelope.tools.find((tool) => tool.name === 'compress')
+        // Keep the host's exact compress declaration (description + schema);
+        // if no compress tool is registered there is nothing to pin — leave the
+        // request untouched rather than inventing a declaration the host lacks.
+        if (compress !== undefined) {
+          (envelope as { tools: unknown }).tools = [compress]
+        }
+      }
+      return next()
+    })
     ctx.on('session/event', (session, event) => {
+      // Release mechanical enforcement ONLY on a successful compress. The
+      // compaction/summary event is the durable, authoritative "a block landed"
+      // signal — a compress that returned `compress failed: …` never emits one,
+      // so a failed/invalid compress keeps the model pinned (per spec: only a
+      // SUCCESSFUL compress lifts the restriction).
+      if (event.type === 'compaction/summary' && this.forceCompressSessions.delete(session.id)) {
+        ctx.logger.info(`billion-context: forceCompress released for session ${session.id} — compress succeeded`)
+      }
       // An assistant message on a session that just overflowed means the retry
       // (or a later request) made progress: reset that agent's overflow budget
       // so a FUTURE overflow gets a fresh recovery chance (host parity).
@@ -818,6 +892,14 @@ export class AcpCompactionEngine extends CompactionEngine {
         },
       )
       if (outcome === null) return decision
+      // forceCompress: a kernel nudge fired → pin this session to compress-only
+      // until a compress succeeds. Set BEFORE returning the nudge message, so
+      // the very request that carries the nudge is already narrowed by
+      // llm/stream (same step, later in the pipeline). Re-setting an already
+      // pinned session is harmless — release is driven only by success.
+      if (this.config.forceCompress === 'tools-only') {
+        this.forceCompressSessions.add(payload.agent.session.id)
+      }
       return { kind: 'enter', messages: [...decision.messages, outcome.message] }
     })
     // ── Host-state frame (ambient) ──────────────────────────────────────
@@ -898,6 +980,12 @@ export class AcpCompactionEngine extends CompactionEngine {
       if (status !== 'idle') return
       this.overflowRetries.delete(agent)
       this.overflowSessions.delete(agent.session)
+      // A turn ending (idle) is a natural boundary: the model may have answered
+      // in plain text without compressing, but pinning it across a NEW user
+      // message would deadlock the session. Release here; a successful compress
+      // releases earlier via session/event. Net effect: compression is pinned
+      // continuously WITHIN a turn, until success or a clean turn boundary.
+      this.forceCompressSessions.delete(agent.session.id)
     })
     ctx.on('agent/request-error', async ({ agent, failure, signal }, next) => {
       if (failure.code !== CONTEXT_WINDOW_EXCEEDED_CODE || signal.aborted) return next()
