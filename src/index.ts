@@ -492,12 +492,16 @@ export class AcpCompactionEngine extends CompactionEngine {
   private readonly compressCallIdsToHide = new Set<string>()
   /**
    * Sessions currently under mechanical compression enforcement (0.5.2,
-   * `forceCompress: 'tools-only'`). A session enters on a kernel nudge and stays
-   * until a compress SUCCEEDS (a landed compaction/summary). Keyed by session id
-   * — the same id the loop stamps onto every `llm/stream` request envelope — so
-   * the nudge/pre-step side and the request-narrowing side share one source.
+   * `forceCompress: 'tools-only'`). Value = the turn in which the pin was set.
+   * The pin is scoped to ONE turn: a kernel nudge sets it for that turn, a
+   * successful compress (landed compaction/summary) clears it early, and a NEW
+   * turn clears any leftover — a user stop / hard kill does NOT emit
+   * `agent/status:'idle'`, so turn identity (not idle) is the reliable boundary.
+   * Without the turn check a crash mid-turn would pin the next turn's very
+   * first request compress-only even with no nudge, deadlocking the user.
+   * Keyed by session id — the id the loop stamps on every `llm/stream` envelope.
    */
-  private readonly forceCompressSessions = new Set<string>()
+  private readonly forceCompressSessions = new Map<string, number>()
   /** Per provider/model route the resolved window (probe failures cached too). */
   private readonly windowCache = new Map<string, AcpWindow>()
   /** Live settings snapshot thunk (composition → user settings layer); swapped when the settings provider attaches (installSection on ≤0.1.6 lines, volatile-ref re-read on the ≥0.1.7 forms line). */
@@ -855,6 +859,25 @@ export class AcpCompactionEngine extends CompactionEngine {
       })
     })
     ctx.on('agent/pre-step', async (payload, next) => {
+      // forceCompress turn boundary: clear any pin left over from a PREVIOUS
+      // turn before anything else runs. A user stop / hard kill never emits
+      // `agent/status:'idle'`, so the pin would otherwise survive into the next
+      // turn and silently narrow its very first request to compress-only even
+      // when no nudge fires. The open turn comes from the FULL log (turn/start
+      // is not a surface event — same source the ambient frame uses). Early —
+      // before the autoNudge early-return — so a nudge-disabled session is
+      // cleaned too. Only a pin recorded in a DIFFERENT turn is stale: within
+      // one turn the same pin must survive every subsequent step/llm call.
+      if (this.config.forceCompress === 'tools-only') {
+        const session = payload.agent.session
+        const pinnedTurn = this.forceCompressSessions.get(session.id)
+        if (pinnedTurn !== undefined) {
+          const openTurn = findOpenTurn(sessionEventsOf(session))
+          if (openTurn !== null && openTurn !== pinnedTurn) {
+            this.forceCompressSessions.delete(session.id)
+          }
+        }
+      }
       // A crash-interrupted tool leaves an orphan call/result on the surface:
       // it corrupts the pairing balance cache AND can 400 the next request
       // (strict providers reject tool messages without their call/response).
@@ -893,12 +916,16 @@ export class AcpCompactionEngine extends CompactionEngine {
       )
       if (outcome === null) return decision
       // forceCompress: a kernel nudge fired → pin this session to compress-only
-      // until a compress succeeds. Set BEFORE returning the nudge message, so
-      // the very request that carries the nudge is already narrowed by
-      // llm/stream (same step, later in the pipeline). Re-setting an already
-      // pinned session is harmless — release is driven only by success.
+      // for THIS turn, until a compress succeeds or the turn ends. Set BEFORE
+      // returning the nudge message, so the very request that carries the nudge
+      // is already narrowed by llm/stream (same step, later in the pipeline).
+      // Stamp the current turn so a leftover from a killed turn is recognised
+      // and cleared at the next pre-step.
       if (this.config.forceCompress === 'tools-only') {
-        this.forceCompressSessions.add(payload.agent.session.id)
+        this.forceCompressSessions.set(
+          payload.agent.session.id,
+          findOpenTurn(sessionEventsOf(payload.agent.session)) ?? 0,
+        )
       }
       return { kind: 'enter', messages: [...decision.messages, outcome.message] }
     })
@@ -980,12 +1007,11 @@ export class AcpCompactionEngine extends CompactionEngine {
       if (status !== 'idle') return
       this.overflowRetries.delete(agent)
       this.overflowSessions.delete(agent.session)
-      // A turn ending (idle) is a natural boundary: the model may have answered
-      // in plain text without compressing, but pinning it across a NEW user
-      // message would deadlock the session. Release here; a successful compress
-      // releases earlier via session/event. Net effect: compression is pinned
-      // continuously WITHIN a turn, until success or a clean turn boundary.
-      this.forceCompressSessions.delete(agent.session.id)
+      // forceCompress is NOT released here. `agent/status:'idle'` is not emitted
+      // on a user stop or a hard kill, so it is not a reliable boundary. The pin
+      // is instead scoped to the turn and cleared at the next pre-step when the
+      // open turn changes (see the forceCompress block at the top of the pre-step
+      // listener), or early on a successful compress via session/event.
     })
     ctx.on('agent/request-error', async ({ agent, failure, signal }, next) => {
       if (failure.code !== CONTEXT_WINDOW_EXCEEDED_CODE || signal.aborted) return next()

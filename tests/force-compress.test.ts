@@ -22,7 +22,9 @@ import { readFileSync } from 'node:fs'
  *   2. a text-only turn with no tool call keeps the pin,
  *   3. a rejected/other tool call keeps the pin (host would reject it; here we
  *      simply observe the toolset is still compress-only),
- *   4. a landed compaction/summary (a SUCCESSFUL compress) releases the pin.
+ *   4. a landed compaction/summary (a SUCCESSFUL compress) releases the pin,
+ *   5. a NEW turn clears a leftover pin even without an idle event (user stop /
+ *      hard kill), and a nudge in that new turn re-pins — uniform switching.
  */
 
 const FIXTURE = new URL('./fixtures/real-session-excerpt.json', import.meta.url)
@@ -126,8 +128,9 @@ function emitSummary(root: Context, session: Session): void {
   } as never)
 }
 
-function emitIdle(root: Context, agent: Agent): void {
-  root.emit('agent/status' as never, { agent, status: 'idle' } as never)
+/** Simulate a NEW turn starting: the host appends a turn/start event. */
+function startTurn(session: Session, turn: number): void {
+  appendTurn(session, turn)
 }
 
 // ── Config surface ─────────────────────────────────────────────────────────
@@ -209,17 +212,42 @@ test('FC-4: a failed/partial compress does NOT release the pin (no compaction/su
   }
 })
 
-test('FC-5: a clean turn boundary (agent idle) releases the pin to avoid deadlock', async () => {
+test('FC-5: a new turn clears a leftover pin even with NO idle event (user stop / hard kill)', async () => {
   const root = new Context()
   const { fiber } = await mountEngine(root, { forceCompress: 'tools-only' })
   try {
-    const session = sessionFromExcerpt('fc-idle')
-    const agent = agentWithPressure(session, 900)
+    const session = sessionFromExcerpt('fc-turn-boundary')
+    const pinnedAgent = agentWithPressure(session, 900) // 90% → nudge fires → pin
     const all = [{ name: 'compress' }, { name: 'bash' }]
-    await preStep(root, agent)
+    await preStep(root, pinnedAgent)
     assert.deepEqual((await streamTools(root, session.id, [...all])).map((t) => t.name), ['compress'])
-    emitIdle(root, agent)
+
+    // The turn is killed WITHOUT an agent/status:'idle' (user stop / DSH hard
+    // kill). A NEW turn starts; this turn has NO nudge (pressure back to 10%).
+    startTurn(session, 2)
+    const freshAgent = agentWithPressure(session, 100)
+    await preStep(root, freshAgent)
+    // The leftover pin from turn 1 must be gone: full toolset on the first
+    // request of the new turn — otherwise the user is deadlocked.
     assert.deepEqual((await streamTools(root, session.id, [...all])).map((t) => t.name), ['compress', 'bash'])
+  } finally {
+    await fiber.dispose()
+  }
+})
+
+test('FC-6: a new turn that DOES nudge re-enters compress-only (uniform switching logic)', async () => {
+  const root = new Context()
+  const { fiber } = await mountEngine(root, { forceCompress: 'tools-only' })
+  try {
+    const session = sessionFromExcerpt('fc-renudge')
+    const all = [{ name: 'compress' }, { name: 'bash' }]
+    await preStep(root, agentWithPressure(session, 900))
+    assert.deepEqual((await streamTools(root, session.id, [...all])).map((t) => t.name), ['compress'])
+
+    // New turn, still high pressure → the nudge legitimately re-pins.
+    startTurn(session, 2)
+    await preStep(root, agentWithPressure(session, 900))
+    assert.deepEqual((await streamTools(root, session.id, [...all])).map((t) => t.name), ['compress'])
   } finally {
     await fiber.dispose()
   }

@@ -12998,12 +12998,16 @@ var AcpCompactionEngine = class extends CompactionEngine {
   compressCallIdsToHide = /* @__PURE__ */ new Set();
   /**
    * Sessions currently under mechanical compression enforcement (0.5.2,
-   * `forceCompress: 'tools-only'`). A session enters on a kernel nudge and stays
-   * until a compress SUCCEEDS (a landed compaction/summary). Keyed by session id
-   * — the same id the loop stamps onto every `llm/stream` request envelope — so
-   * the nudge/pre-step side and the request-narrowing side share one source.
+   * `forceCompress: 'tools-only'`). Value = the turn in which the pin was set.
+   * The pin is scoped to ONE turn: a kernel nudge sets it for that turn, a
+   * successful compress (landed compaction/summary) clears it early, and a NEW
+   * turn clears any leftover — a user stop / hard kill does NOT emit
+   * `agent/status:'idle'`, so turn identity (not idle) is the reliable boundary.
+   * Without the turn check a crash mid-turn would pin the next turn's very
+   * first request compress-only even with no nudge, deadlocking the user.
+   * Keyed by session id — the id the loop stamps on every `llm/stream` envelope.
    */
-  forceCompressSessions = /* @__PURE__ */ new Set();
+  forceCompressSessions = /* @__PURE__ */ new Map();
   /** Per provider/model route the resolved window (probe failures cached too). */
   windowCache = /* @__PURE__ */ new Map();
   /** Live settings snapshot thunk (composition → user settings layer); swapped when the settings provider attaches (installSection on ≤0.1.6 lines, volatile-ref re-read on the ≥0.1.7 forms line). */
@@ -13196,6 +13200,16 @@ var AcpCompactionEngine = class extends CompactionEngine {
       });
     });
     ctx.on("agent/pre-step", async (payload, next) => {
+      if (this.config.forceCompress === "tools-only") {
+        const session = payload.agent.session;
+        const pinnedTurn = this.forceCompressSessions.get(session.id);
+        if (pinnedTurn !== void 0) {
+          const openTurn = findOpenTurn(sessionEventsOf(session));
+          if (openTurn !== null && openTurn !== pinnedTurn) {
+            this.forceCompressSessions.delete(session.id);
+          }
+        }
+      }
       stripOrphanedSurfaceToolMessages(payload.agent.session);
       traceSessionEvents(payload.agent.session);
       engine.resyncSettings();
@@ -13216,7 +13230,10 @@ var AcpCompactionEngine = class extends CompactionEngine {
       );
       if (outcome === null) return decision;
       if (this.config.forceCompress === "tools-only") {
-        this.forceCompressSessions.add(payload.agent.session.id);
+        this.forceCompressSessions.set(
+          payload.agent.session.id,
+          findOpenTurn(sessionEventsOf(payload.agent.session)) ?? 0
+        );
       }
       return { kind: "enter", messages: [...decision.messages, outcome.message] };
     });
@@ -13248,7 +13265,6 @@ var AcpCompactionEngine = class extends CompactionEngine {
       if (status !== "idle") return;
       this.overflowRetries.delete(agent);
       this.overflowSessions.delete(agent.session);
-      this.forceCompressSessions.delete(agent.session.id);
     });
     ctx.on("agent/request-error", async ({ agent, failure, signal }, next) => {
       if (failure.code !== CONTEXT_WINDOW_EXCEEDED_CODE || signal.aborted) return next();

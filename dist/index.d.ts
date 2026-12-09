@@ -234,10 +234,14 @@ export declare class AcpCompactionEngine extends CompactionEngine {
     private readonly compressCallIdsToHide;
     /**
      * Sessions currently under mechanical compression enforcement (0.5.2,
-     * `forceCompress: 'tools-only'`). A session enters on a kernel nudge and stays
-     * until a compress SUCCEEDS (a landed compaction/summary). Keyed by session id
-     * — the same id the loop stamps onto every `llm/stream` request envelope — so
-     * the nudge/pre-step side and the request-narrowing side share one source.
+     * `forceCompress: 'tools-only'`). Value = the turn in which the pin was set.
+     * The pin is scoped to ONE turn: a kernel nudge sets it for that turn, a
+     * successful compress (landed compaction/summary) clears it early, and a NEW
+     * turn clears any leftover — a user stop / hard kill does NOT emit
+     * `agent/status:'idle'`, so turn identity (not idle) is the reliable boundary.
+     * Without the turn check a crash mid-turn would pin the next turn's very
+     * first request compress-only even with no nudge, deadlocking the user.
+     * Keyed by session id — the id the loop stamps on every `llm/stream` envelope.
      */
     private readonly forceCompressSessions;
     /** Per provider/model route the resolved window (probe failures cached too). */

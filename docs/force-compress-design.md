@@ -25,10 +25,10 @@
 
 | 事件 | 动作 |
 |---|---|
-| `agent/pre-step` 里 `buildNudge` 返回非 null | 把 `session.id` 加入 `forceCompressSessions`（进入强制） |
+| `agent/pre-step` 里 `buildNudge` 返回非 null | 把 `sessionId → 当前 turn` 写入 `forceCompressSessions`（进入强制） |
 | `llm/stream`（ cordis waterfall ） | 若该 session 被 pin 且请求 envelope 的 `options.tools` 含 `compress`，**原地**改写为 `[compress]`；否则不动 |
 | `session/event` 收到 `compaction/summary` | 从 `forceCompressSessions` 删除该 session（压缩成功，解锁） |
-| `agent/status` 且状态为 `idle` | 删除该 session（干净轮次边界，防死锁；见 §4） |
+| `agent/pre-step`（每 turn 第一步） | 若该 session 的 pin 来自**不同 turn**（`findOpenTurn` 比对），删除残留（见 §4） |
 
 关键点：
 
@@ -36,11 +36,18 @@
 - `llm/stream` 是 cordis **waterfall**，所有监听器共享同一个 `options` 对象，`next()` 不接受替换参数，所以唯一可靠的杠杆是**原地改写** `envelope.tools`；返回一个新对象不会生效。
 - 只收窄到宿主**自己已有的** `compress` 声明（从 `options.tools` 里 find 出 `name === 'compress'` 的那一项），不凭空造工具定义。若宿主根本没给 compress 工具，则不改写（避免误伤）。
 
-## 4. 关键设计取舍：idle 边界解锁
+## 4. 关键设计取舍：按 turn 界定，而非 idle
 
-用户原始要求是「直到它**成功**调用一次 compress 并获得返回值，此限制才解除」。严格照此，纯文本回答后不解锁，下一轮用户消息仍只能调 compress——用户体验上等于死锁（用户问「先别压缩，我要手动处理」也说不了、做不了）。
+用户原始要求是「直到它**成功**调用一次 compress 并获得返回值，此限制才解除」。严格照此，纯文本回答后不解锁，下一轮用户消息仍只能调 compress——等于死锁（用户问「先别压缩，我要手动处理」也说不了、做不了）。
 
-因此增加 `agent/status:'idle'` 解锁：**一个干净的轮次边界**视为一次「释放点」。语义变为「强制只在当前 nudge 驱动的这一个 agent turn 内持续；成功压缩或干净结束即解除」。这是对字面要求的**有意放宽**，目的是避免跨轮死锁；如果后续用户明确要求跨轮也强制，删除 `agent/status` 钩子即可，其余状态机不受影响。
+修正后的语义（用户 2026-12-09 裁定）：**状态机始终按同一套逻辑切换**——
+- **acp-nudge 触发 → 收窄**（在当前 turn 内 pin）；
+- **成功 compress → 复位**（`compaction/summary` 落地即解锁）；
+- **新 turn 开始 → 清空残留**（无论上一轮怎么结束）。
+
+关键：pin 绑定到 **turn**，不绑定到 idle 事件。因为**用户手动停止 / DSH 被强制中断时不会发 `agent/status:'idle'`**，若靠 idle 释放，pin 会残留到新 turn 的第一个请求，把本不该受限的新 turn 锁成 compress-only。改用 turn 身份后，新 turn 的第一个 `agent/pre-step` 用 `findOpenTurn(sessionEventsOf(session))` 比对 pin 里记的 turn：不同就清掉。新 turn 是否再次进入「只有 compress」，完全取决于该 turn 是否再次触发 acp-nudge——切换逻辑始终一致。
+
+为何不在 `llm/stream` 里判断 turn：该 envelope（`GenerateOptions`）只有 `sessionId`、没有 turn/agent 引用；turn 判断只能放在 `agent/pre-step`（`findOpenTurn` 读完整日志，ambient 帧已在用同一来源）。`llm/stream` 只按 sessionId 查 pin 是否存在。
 
 ## 5. 为什么没有 tool-choice 档
 
@@ -66,7 +73,8 @@
 - FC-2 off 模式即便在 nudge 压力下也不收窄。
 - FC-3 真实 nudge 触发 pin、无工具轮次保持 pin、`compaction/summary` 解锁。
 - FC-4 失败的 compress 不解锁。
-- FC-5 idle 边界解锁。
+- FC-5 新 turn 清掉上一轮残留 pin——且**不发 idle**（模拟用户停止 / 强制中断），新 turn 无 nudge 时首个请求恢复全量工具。
+- FC-6 新 turn 若再次 nudge，则重新收窄（切换逻辑一致）。
 
 ## 7. 相关文档
 
