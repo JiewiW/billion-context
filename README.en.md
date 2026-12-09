@@ -7,7 +7,7 @@
 > The codebase began as a fork of `ranxianglei/billion-context` in its early days. After many rounds of DSH-specific work the two have diverged significantly, and this is now maintained as a **standalone plugin** — fixes and evolution happen here, and it neither follows nor replaces any other implementation.
 
 > **⚠️ Beta notice — not for production use**
-> This project (**v0.4.0**) is a work-in-progress beta. The [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) itself is also in **public beta**. **Do not use either in engineering / production environments** — expect breaking changes and rough edges.
+> This project (**v0.5.1**) is a work-in-progress beta. The [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) itself is also in **public beta**. **Do not use either in engineering / production environments** — expect breaking changes and rough edges.
 
 <p align="center">
 <strong>Built with gratitude on top of these projects</strong> — please give them a ⭐:

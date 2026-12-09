@@ -320,7 +320,7 @@ function advanceSurvival(state, promotionThreshold) {
   }
 }
 
-// kernel/dist/chunk-OVXF3W7V.js
+// kernel/dist/chunk-DJO2EO7N.js
 var USER_VERBATIM_PROVENANCES = /* @__PURE__ */ new Set(["user-turn", "user-material"]);
 function isUserVerbatimProvenance(provenance) {
   return provenance !== void 0 && USER_VERBATIM_PROVENANCES.has(provenance);
@@ -13211,7 +13211,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
       }
       if (body === null || body.trim() === "") return decision;
       const session = payload.agent.session;
-      const turn = findOpenTurn(surfaceEventsOf(session)) ?? 0;
+      const turn = findOpenTurn(sessionEventsOf(session)) ?? 0;
       const text = composeAmbientFrame(turn, body);
       if (latestAmbientTextOf(session) === text) return decision;
       return {

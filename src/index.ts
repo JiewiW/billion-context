@@ -58,7 +58,7 @@ import {
   type KernelRangeView,
 } from './region.ts'
 import { allLogMessages, extractEventText, isAmbientRow, overflowMarkerSummary, surfaceCoreMessages, surfaceEventsOf, toolCallIdOfResultEvent, traceSessionEvents } from './messages.ts'
-import { eventAtOf } from './session-events.ts'
+import { eventAtOf, sessionEventsOf } from './session-events.ts'
 import { composeAmbientFrame, renderAmbientBody, type AmbientJobRegistry } from './ambient.ts'
 import { shadowedTokensViaMeter } from './host-tokens.ts'
 import { DEFAULT_AMBIENT_MAX_CHARS, kernelConfigFor, type AmbientConfig } from './config.ts'
@@ -855,7 +855,16 @@ export class AcpCompactionEngine extends CompactionEngine {
       }
       if (body === null || body.trim() === '') return decision
       const session = payload.agent.session
-      const turn = findOpenTurn(surfaceEventsOf(session)) ?? 0
+      // The FULL log, never the surface: `turn/start` / `turn/end` are not
+      // message events, so the host's SURFACE_EVENT_TYPES excludes them and
+      // `findOpenTurn(surfaceEventsOf(…))` can only ever return null — the
+      // `?? 0` fallback then stamped EVERY frame `turn=0`. That was a silent
+      // correctness bug, not a cosmetic one: `ambientGuardSeqOf` reads the open
+      // turn from the full log too, so a mismatch (`0` vs the real `2`) made it
+      // return null and drop the frame from the guard set — the row the model
+      // needs most could be folded into a summary and stay frozen there as
+      // "no jobs running". Same source as nudge.ts / region.ts.
+      const turn = findOpenTurn(sessionEventsOf(session)) ?? 0
       const text = composeAmbientFrame(turn, body)
       // Dedup compares the FULL row, turn stamp included — deliberately not just
       // the body. Within one turn the stamp cannot differ, so an identical body

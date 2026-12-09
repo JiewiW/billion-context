@@ -378,6 +378,50 @@ test('ambient 16: a provider body is appended as ONE tail row carrying the marke
   assert.ok(text.startsWith(AMBIENT_FRAME_PREFIX), 'and it is identifiable as a frame')
 })
 
+test('ambient 19: the frame is stamped with the session\'s REAL open turn, never the ?? 0 fallback', async () => {
+  // Regression: the stamp used to be `findOpenTurn(surfaceEventsOf(session))`.
+  // `turn/start` / `turn/end` are not message events, so they never join the
+  // host's surface (SURFACE_EVENT_TYPES) and that call could only return null →
+  // `?? 0` → EVERY frame said `turn=0`. ambient 16 above passed straight
+  // through the bug because it only asserts the marker prefix, so this test
+  // pins the ordinal itself on a session whose open turn is NOT the first one.
+  const session = buildTextSession(4)
+  endTurn(session, 1)
+  appendTurn(session, 2)
+  appendUser(session, longText('msg', 9))
+  assert.equal(findOpenTurn(session.snapshotEvents()), 2, 'fixture premise: turn 2 is the open turn')
+
+  const decision = await runPreStep(
+    {
+      autoNudge: false,
+      autoTools: false,
+      autoCommand: false,
+      ambientProvider: () => 'running job-1 "pnpm build" 4m',
+    },
+    session,
+    [],
+  )
+  assert.equal(decision.messages.length, 1, 'one frame row')
+  const frameText = textOfMessage(decision.messages[0]!)
+  assert.equal(
+    ambientTurnOfText(frameText),
+    2,
+    'the stamp is the open turn — 0 here means the frame lost its turn number',
+  )
+
+  // The stamp is not cosmetic: `ambientGuardSeqOf` matches the embedded ordinal
+  // against the log's open turn, so the old `turn=0` made it return null and
+  // left the frame compressible — the row that tells the model "a job is still
+  // running" could be folded into a summary and freeze there as "no jobs".
+  session.append('user/message', createUserMessage({
+    content: [{ type: 'text', text: frameText }],
+    source: { kind: 'plugin:billion-context' },
+  }), { surfaceOp: 'append' })
+  const nodes = session.surface.nodes
+  const frameSeq = nodes[nodes.length - 1]!
+  assert.equal(ambientGuardSeqOf(session), frameSeq, 'and the frame is the guarded row — the protection the old stamp silently lost')
+})
+
 test('ambient 17: ambient.enabled false disables injection entirely', async () => {
   const session = buildTextSession(4)
   const decision = await runPreStep(
