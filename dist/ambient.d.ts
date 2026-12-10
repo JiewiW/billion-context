@@ -34,6 +34,25 @@ export interface AmbientJobView {
 export interface AmbientJobRegistry {
     list(caller?: string): readonly AmbientJobView[];
 }
+/**
+ * The DE-DUPLICABLE identity of a rendered frame: the whole row minus its
+ * elapsed-time fields.
+ *
+ * Why this exists: `elapsedOf` is a wall clock reading, so a frame carrying a
+ * live job differs from its own previous copy on EVERY step even when nothing
+ * the model can act on has changed. Dedup compared the raw text, so
+ * `latestAmbientTextOf(session) === text` was never true for a running job and
+ * the frame re-injected once per step — each injection a fresh tail row that
+ * breaks the prompt-prefix cache for zero new information (measured: 8 frames
+ * in a 16-step turn, one per step, all describing the same already-exited job).
+ *
+ * Everything that IS actionable stays in the identity: status word (including
+ * `exited(0)` exit codes), job id, label, progress, the ordering of rows, and
+ * the marker's `turn=` stamp — so a job starting, finishing, changing progress,
+ * or a new turn taking over all still re-inject, while the seconds ticking on an
+ * unchanged job no longer do.
+ */
+export declare function ambientIdentityOf(frameText: string): string;
 export interface RenderAmbientOptions {
     /** Hard cap on the body, in characters. */
     readonly maxChars: number;

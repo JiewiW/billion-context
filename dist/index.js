@@ -12894,6 +12894,10 @@ function rowOf(job, now) {
   if (job.progress !== void 0 && job.progress !== "") parts.push(`progress ${job.progress}`);
   return parts.join(" ");
 }
+var ELAPSED_FIELD = /(^|[ \n])\d+[smh](?=[ \n]|$)/g;
+function ambientIdentityOf(frameText) {
+  return frameText.replace(ELAPSED_FIELD, "$1");
+}
 function orderedJobsOf(jobs) {
   const running = jobs.filter((job) => job.status === "running" || job.status === "stopping");
   const settled = jobs.filter((job) => job.status !== "running" && job.status !== "stopping").slice().sort((a, b) => (b.finishedAt ?? b.startedAt) - (a.finishedAt ?? a.startedAt));
@@ -13306,7 +13310,8 @@ var AcpCompactionEngine = class extends CompactionEngine {
       const session = payload.agent.session;
       const turn = findOpenTurn(sessionEventsOf(session)) ?? 0;
       const text = composeAmbientFrame(turn, body);
-      if (latestAmbientTextOf(session) === text) return decision;
+      const previous = latestAmbientTextOf(session);
+      if (previous !== null && ambientIdentityOf(previous) === ambientIdentityOf(text)) return decision;
       return {
         kind: "enter",
         messages: [...decision.messages, createUserMessage3({
@@ -13623,6 +13628,7 @@ export {
   VOLATILE_WRITE,
   acpCommand,
   ambientGuardSeqOf,
+  ambientIdentityOf,
   ambientTurnOfText,
   assertNoActiveCompaction,
   blockRefForSummarySeq,

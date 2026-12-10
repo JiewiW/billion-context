@@ -38,7 +38,7 @@ import { type SettingsCommandSurface } from './settings.ts';
 import { type PresetName } from './presets.ts';
 export { AcpStateStore } from './state.ts';
 export { DEFAULT_AMBIENT_MAX_CHARS, kernelConfigFor, type AmbientConfig, type KernelConfigInput } from './config.ts';
-export { composeAmbientFrame, renderAmbientBody, type AmbientJobRegistry, type AmbientJobView } from './ambient.ts';
+export { ambientIdentityOf, composeAmbientFrame, renderAmbientBody, type AmbientJobRegistry, type AmbientJobView } from './ambient.ts';
 export { AMBIENT_FRAME_PREFIX, ambientTurnOfText, isAmbientRow } from './messages.ts';
 export { ambientGuardSeqOf } from './region.ts';
 export { PRESETS, PRESET_NAMES, isPresetName, resolvePreset, type NudgePreset, type PresetName, } from './presets.ts';
