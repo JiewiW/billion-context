@@ -170,11 +170,23 @@ export {
 } from './settings.ts'
 
 /**
- * Mechanical-compression enforcement mode (0.5.2). `'off'` keeps the nudge
- * advisory-only; `'tools-only'` pins the model's toolset to `compress` from the
- * first nudge until one compress succeeds. A provider-level `tool_choice` mode
- * was evaluated and REJECTED: dsh-llm's GenerateOptions has no toolChoice field
- * and dsh-llm-pi-ai's dispatch drops it, so it cannot be delivered by a plugin.
+ * Compression-enforcement mode. `'off'` keeps the nudge advisory-only;
+ * `'tools-only'` (name kept for config compatibility since 0.5.2) now means:
+ * when a kernel nudge fires and the same turn's prior nudge was ignored, append
+ * one STABLE, cache-friendly imperative instruction to `decision.messages`
+ * telling the model to compress now. No tool is ever hidden.
+ *
+ * WHY the old mechanism was replaced (0.7.0): the pre-0.7.0 `'tools-only'`
+ * used `tools.restrict({ allow: ['compress'] })`. Measured on a real flash
+ * session, a failed compress left the restriction un-released for the whole
+ * turn (release was gated ONLY on a landed `compaction/summary`), so `read`,
+ * `job_kill`, `memory_log` etc. all became "unknown tool"; the tool-list flip
+ * 75→4 also invalidated the prompt-prefix cache for two steps (~199K tokens
+ * re-sent uncached), and two plugins both calling `restrict()` intersect to a
+ * deadlock. Hiding tools is the wrong layer: a strong, stable prompt achieves
+ * the same "the model actually compresses" goal without any of the three bugs.
+ * A provider-level `tool_choice` mode remains impossible (dsh-llm's
+ * GenerateOptions has no toolChoice field; dsh-llm-pi-ai drops extra fields).
  */
 export type ForceCompressMode = 'off' | 'tools-only'
 
@@ -247,19 +259,18 @@ export interface AcpConfig {
   /** Inject the nudge into `agent/pre-step` when the kernel recommends it. Default true. */
   readonly autoNudge: boolean
   /**
-   * Mechanical compression enforcement (0.5.2). When the kernel decides a nudge
-   * is needed, `'tools-only'` narrows the model's visible toolset to ONLY
-   * `compress` — persistently, until a compress call SUCCEEDS. Calls to any
-   * other tool are rejected by the host as unknown, and a text-only answer
-   * changes nothing: the next request is narrowed again. Only a successful
-   * compress (a landed `compaction/summary`) releases the constraint. This is
-   * the mechanical guarantee that a flash model cannot ignore a nudge and
-   * drift into forced native compaction. Default `'off'` (nudge-only), which
-   * preserves model agency and the pre-0.5.2 behavior.
+   * Compression enforcement via PROMPT, not tool hiding (0.7.0). When the
+   * kernel decides a nudge is needed, `'tools-only'` (legacy name) appends one
+   * STABLE imperative instruction to the model's messages on every nudge after
+   * the first in a turn — escalating pressure without ever hiding a tool. No
+   * tool list change ⇒ no prompt-prefix cache invalidation, no "unknown tool"
+   * deadlock when a compress fails, and no conflict with other plugins that
+   * also strengthen their own prompts. A successful compress (landed
+   * `compaction/summary`) or a new turn clears the escalation state. Default
+   * `'off'` (nudge-only) preserves model agency.
    *
-   * Composition-layer only (not a hot-editable settings key): it changes the
-   * request envelope's tool declarations, so it must be settled before the
-   * first request, like `prompts` / `autoTools`.
+   * Composition-layer only (not a hot-editable settings key), like `prompts` /
+   * `autoTools`, so the escalation copy is settled before the first request.
    */
   readonly forceCompress?: ForceCompressMode
   /**
@@ -497,36 +508,21 @@ export class AcpCompactionEngine extends CompactionEngine {
   /** Successful compress call ids awaiting their tool/result so the pair can be hidden. */
   private readonly compressCallIdsToHide = new Set<string>()
   /**
-   * Sessions currently under mechanical compression enforcement (0.5.2,
-   * `forceCompress: 'tools-only'`). Value = the turn in which the pin was set.
-   * The pin is scoped to ONE turn: a kernel nudge sets it for that turn, a
-   * successful compress (landed compaction/summary) clears it early, and a NEW
-   * turn clears any leftover — a user stop / hard kill does NOT emit
-   * `agent/status:'idle'`, so turn identity (not idle) is the reliable boundary.
-   * Without the turn check a crash mid-turn would pin the next turn's very
-   * first request compress-only even with no nudge, deadlocking the user.
-   * Keyed by session id.
+   * Sessions currently under prompt-level compression escalation (0.7.0,
+   * `forceCompress: 'tools-only'`). Value = the turn in which the first nudge
+   * of this escalation was set. The state is scoped to ONE turn: the first
+   * nudge sets it; each FURTHER nudge in the SAME turn appends one STABLE strong
+   * instruction; a successful compress (landed compaction/summary) or a NEW
+   * turn clears it — a user stop / hard kill does NOT emit `agent/status:'idle'`,
+   * so turn identity (not idle) is the reliable boundary. Keyed by session id.
+   * No tool is ever hidden: the value is only an escalation counter / turn tag.
    */
   private readonly forceCompressSessions = new Map<string, number>()
   /**
-   * Live tool restrictions lifting each pinned session's compress-only state
-   * (0.5.3). Narrowing is done through `tools.restrict({ allow: ['compress'] })`
-   * on the AGENT scope, NOT by mutating the request envelope: the host freezes
-   * every loop-built request (`markAgentLoopRequest(Object.freeze(...))` in
-   * dsh-agent-loop's `buildRequest`), so writing `options.tools` in `llm/stream`
-   * throws `TypeError: Cannot assign to read only property 'tools'` BEFORE the
-   * adapter is dispatched — the model never sees the narrowed request, never
-   * calls compress, and the pin can only be cleared by the next turn boundary.
-   * The result was one dead turn per nudge instead of the intended "compress
-   * once, then carry on". `restrict()` is the host's supported lever: it filters
-   * `tools.resolve()` (the set the model actually sees) and is scoped to this
-   * agent alone. Keyed by session id; disposed on release.
-   */
-  private readonly forceCompressReleases = new Map<string, () => void>()
-  /**
-   * Drop every piece of forceCompress state for one session (pin + live tool
-   * restriction). Wired by the constructor; used by the turn-boundary cleanup
-   * so a stale pin can never narrow a new turn's first request.
+   * Drop every piece of forceCompress state for one session. Wired by the
+   * constructor; used by the turn-boundary cleanup so a stale pin can never
+   * leak into a new turn. 0.7.0: this only clears an in-memory map entry —
+   * there is no tool restriction to dispose any more.
    */
   private releaseForceCompress: (sessionId: string) => void = () => {}
   /** Per provider/model route the resolved window (probe failures cached too). */
@@ -814,66 +810,36 @@ export class AcpCompactionEngine extends CompactionEngine {
     // the result), so leaving the pair visible would put a user message between
     // an assistant tool_calls block and its tool response — strict providers
     // reject that request with HTTP 400 (issue #18).
-    // ── Mechanical compression enforcement (0.5.2, forceCompress) ────────
-    // Narrowing happens through the TOOL REGISTRY, not the request envelope.
-    //
-    // Until 0.5.2 this was an `llm/stream` listener that wrote
-    // `envelope.tools = [compress]` in place. That is a hard crash on current
-    // DSH: `buildRequest` publishes the request through
-    // `markAgentLoopRequest(Object.freeze({ … tools … }))`, and cordis
-    // waterfall `next()` takes no replacement argument, so an in-place write is
-    // both the only mutation available AND an illegal one. The TypeError is
-    // thrown before the adapter dispatch (`if (!started) throw error`), so the
-    // narrowed request never reaches the model: it cannot call compress, the
-    // `compaction/summary` release never fires, and the pin survives until the
-    // next turn boundary — i.e. one dead turn per nudge instead of "compress
-    // once, then continue". (`llm/stream` is read-only by design — see this
-    // repo's AGENTS.md design decision 1.)
-    //
-    // `tools.restrict({ allow })` is the host's supported seam. It filters
-    // `tools.resolve()`, which is the exact tool set the loop hands to the model
-    // and the set `agent-loop` re-checks before executing a call, and it is
-    // scoped to the calling agent — other agents keep their full set. The
-    // restriction must be applied from the AGENT's own context (a global
-    // restriction is rejected by the host with an explicit error).
-    const applyCompressOnly = (agent: Agent): void => {
-      const sessionId = agent.session.id
-      if (this.forceCompressReleases.has(sessionId)) return
-      const tools = agent.ctx.get('tools')
-      if (tools === undefined) return
-      try {
-        this.forceCompressReleases.set(sessionId, tools.restrict({ allow: [COMPRESS_TOOL_NAME] }))
-      } catch (error) {
-        // Unknown name / unscoped context / a host without restrict(): leave the
-        // session unpinned rather than breaking the step. The nudge already told
-        // the model to compress; enforcement is a reinforcement, not the feature.
-        ctx.logger.warn(`billion-context: forceCompress could not narrow the toolset for session ${sessionId}: ${String(error)}`)
-        this.forceCompressSessions.delete(sessionId)
-      }
-    }
-    const releaseCompressOnly = (sessionId: string): void => {
-      const release = this.forceCompressReleases.get(sessionId)
-      if (release === undefined) return
-      this.forceCompressReleases.delete(sessionId)
-      try {
-        release()
-      } catch (error) {
-        ctx.logger.warn(`billion-context: forceCompress release failed for session ${sessionId}: ${String(error)}`)
-      }
-    }
+    // ── Prompt-level compression enforcement (0.7.0, forceCompress) ──────
+    // 0.5.2–0.6.1 hidden every tool but `compress` via `tools.restrict()`.
+    // Real-session measurement (2026-12-11) showed three bugs from that choice:
+    //   (1) a failed compress never emits `compaction/summary`, the ONLY release
+    //       gate, so the tool list stayed 75→4 for the whole turn and `read` /
+    //       `job_kill` / `memory_log` became "unknown tool";
+    //   (2) the 75→4 tool-list flip invalidated the prompt-prefix cache for two
+    //       steps (~199K tokens re-sent uncached);
+    //   (3) two plugins both calling restrict() intersect to a deadlock.
+    // 0.7.0 enforces through PROMPT instead: the nudge copy is already
+    // imperative; on a REPEAT nudge within the same turn we append one STABLE
+    // strong instruction (constant text, no dynamic numbers → tail-KV reusable).
+    // No tool is ever hidden, so none of the three bugs can occur.
+    const FORCE_COMPRESS_INSTRUCTION =
+      'COMPRESSION STILL REQUIRED — the previous nudge was not acted on. ' +
+      'Call the compress tool NOW in this step and consume the ranges from the range table. ' +
+      'Do not answer in prose and do not call any other tool until compress has succeeded.'
     this.releaseForceCompress = (sessionId: string): void => {
       this.forceCompressSessions.delete(sessionId)
-      releaseCompressOnly(sessionId)
     }
     ctx.on('session/event', (session, event) => {
-      // Release mechanical enforcement ONLY on a successful compress. The
+      // Clear prompt escalation ONLY on a successful compress. The
       // compaction/summary event is the durable, authoritative "a block landed"
       // signal — a compress that returned `compress failed: …` never emits one,
-      // so a failed/invalid compress keeps the model pinned (per spec: only a
-      // SUCCESSFUL compress lifts the restriction).
-      if (event.type === 'compaction/summary' && this.forceCompressSessions.delete(session.id)) {
-        releaseCompressOnly(session.id)
-        ctx.logger.info(`billion-context: forceCompress released for session ${session.id} — compress succeeded`)
+      // so a failed/invalid compress keeps the escalation active (the next nudge
+      // will append the strong instruction). Unlike tools.restrict, staying
+      // escalated is harmless: it only affects prompt text, not tool access.
+      if (event.type === 'compaction/summary' && this.forceCompressSessions.has(session.id)) {
+        this.releaseForceCompress(session.id)
+        ctx.logger.info(`billion-context: forceCompress escalation cleared for session ${session.id} — compress succeeded`)
       }
       // An assistant message on a session that just overflowed means the retry
       // (or a later request) made progress: reset that agent's overflow budget
@@ -965,30 +931,50 @@ export class AcpCompactionEngine extends CompactionEngine {
         },
       )
       if (outcome === null) return decision
-      // forceCompress: a kernel nudge fired → narrow this agent to compress-only
-      // for THIS turn, until a compress succeeds or the turn ends.
+      // forceCompress: a kernel nudge fired → escalate prompt pressure for THIS
+      // turn, until a compress succeeds or the turn ends.
       //
-      // TIMING (load-bearing): the host resolves the step's tool set BEFORE it
-      // dispatches `agent/pre-step` (`tools.resolve()` at dsh-agent-loop's
-      // `preStep`, then the waterfall), so the request that CARRIES the nudge
-      // still offers the full tool set — the model reads the nudge and its
-      // normal tools together. The restriction takes effect on the NEXT
-      // `tools.resolve()`, i.e. the next step of this turn. That is the intended
-      // shape: nudge first (let the model compress voluntarily), enforce on the
-      // following step if it did not.
-      //
-      // Do NOT try to shorten the lag by writing the request envelope in
-      // `llm/stream` — that object is frozen by the host and the write throws
-      // before dispatch (see the `forceCompressReleases` doc comment).
+      // Prompt-level escalation (0.7.0): a kernel nudge sets the pin for this
+      // turn. The pin does NOT hide tools; it only arms a separate pre-step
+      // listener (registered below) that appends a STABLE strong instruction on
+      // EVERY subsequent step until a compress succeeds or the turn ends. This
+      // mirrors the old tools.restrict timing exactly — nudge first, enforce
+      // from the next step — without any of its three cache/tool-deadlock bugs.
       if (this.config.forceCompress === 'tools-only') {
         const session = payload.agent.session
         this.forceCompressSessions.set(
           session.id,
           findOpenTurn(sessionEventsOf(session)) ?? 0,
         )
-        applyCompressOnly(payload.agent)
       }
       return { kind: 'enter', messages: [...decision.messages, outcome.message] }
+    })
+    // ── Prompt-level enforcement (0.7.0) ───────────────────────────────────
+    // Registered AFTER the nudge listener, so it runs INNERMOST: cordis waterfall
+    // calls handlers in registration order and each awaits next() first. That
+    // means this listener sees the pin from the PREVIOUS step (the nudge listener
+    // sets it only in its after-next phase), giving the exact "nudge now, enforce
+    // from the next step" timing of the old tools.restrict mechanism — but via a
+    // stable prompt message instead of a tool-list mutation.
+    ctx.on('agent/pre-step', async (payload, next) => {
+      const decision = await next()
+      if (decision.kind === 'reject') return decision
+      if (this.config.forceCompress !== 'tools-only') return decision
+      const session = payload.agent.session
+      const pinnedTurn = this.forceCompressSessions.get(session.id)
+      if (pinnedTurn === undefined) return decision
+      const openTurn = findOpenTurn(sessionEventsOf(session))
+      if (openTurn !== null && openTurn !== pinnedTurn) return decision
+      // The model is still in a pinned, un-relieved turn: append one STABLE
+      // strong instruction. Text is constant (no pct / step number), so the tail
+      // KV cache is reusable across every enforced step of this turn.
+      return {
+        ...decision,
+        messages: [...decision.messages, createUserMessage({
+          content: [{ type: 'text', text: FORCE_COMPRESS_INSTRUCTION }],
+          source: { kind: 'plugin:billion-context', form: 'force-compress' },
+        })],
+      }
     })
     // ── Host-state frame (ambient) ──────────────────────────────────────
     // A SEPARATE listener from the nudge above, deliberately. Both must append a

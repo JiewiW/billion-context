@@ -12923,7 +12923,6 @@ ${body}`;
 }
 
 // src/index.ts
-var COMPRESS_TOOL_NAME2 = "compress";
 var DEFAULT_CONFIG = {
   autoModelContextLimit: true,
   autoTools: true,
@@ -13032,36 +13031,21 @@ var AcpCompactionEngine = class extends CompactionEngine {
   /** Successful compress call ids awaiting their tool/result so the pair can be hidden. */
   compressCallIdsToHide = /* @__PURE__ */ new Set();
   /**
-   * Sessions currently under mechanical compression enforcement (0.5.2,
-   * `forceCompress: 'tools-only'`). Value = the turn in which the pin was set.
-   * The pin is scoped to ONE turn: a kernel nudge sets it for that turn, a
-   * successful compress (landed compaction/summary) clears it early, and a NEW
-   * turn clears any leftover — a user stop / hard kill does NOT emit
-   * `agent/status:'idle'`, so turn identity (not idle) is the reliable boundary.
-   * Without the turn check a crash mid-turn would pin the next turn's very
-   * first request compress-only even with no nudge, deadlocking the user.
-   * Keyed by session id.
+   * Sessions currently under prompt-level compression escalation (0.7.0,
+   * `forceCompress: 'tools-only'`). Value = the turn in which the first nudge
+   * of this escalation was set. The state is scoped to ONE turn: the first
+   * nudge sets it; each FURTHER nudge in the SAME turn appends one STABLE strong
+   * instruction; a successful compress (landed compaction/summary) or a NEW
+   * turn clears it — a user stop / hard kill does NOT emit `agent/status:'idle'`,
+   * so turn identity (not idle) is the reliable boundary. Keyed by session id.
+   * No tool is ever hidden: the value is only an escalation counter / turn tag.
    */
   forceCompressSessions = /* @__PURE__ */ new Map();
   /**
-   * Live tool restrictions lifting each pinned session's compress-only state
-   * (0.5.3). Narrowing is done through `tools.restrict({ allow: ['compress'] })`
-   * on the AGENT scope, NOT by mutating the request envelope: the host freezes
-   * every loop-built request (`markAgentLoopRequest(Object.freeze(...))` in
-   * dsh-agent-loop's `buildRequest`), so writing `options.tools` in `llm/stream`
-   * throws `TypeError: Cannot assign to read only property 'tools'` BEFORE the
-   * adapter is dispatched — the model never sees the narrowed request, never
-   * calls compress, and the pin can only be cleared by the next turn boundary.
-   * The result was one dead turn per nudge instead of the intended "compress
-   * once, then carry on". `restrict()` is the host's supported lever: it filters
-   * `tools.resolve()` (the set the model actually sees) and is scoped to this
-   * agent alone. Keyed by session id; disposed on release.
-   */
-  forceCompressReleases = /* @__PURE__ */ new Map();
-  /**
-   * Drop every piece of forceCompress state for one session (pin + live tool
-   * restriction). Wired by the constructor; used by the turn-boundary cleanup
-   * so a stale pin can never narrow a new turn's first request.
+   * Drop every piece of forceCompress state for one session. Wired by the
+   * constructor; used by the turn-boundary cleanup so a stale pin can never
+   * leak into a new turn. 0.7.0: this only clears an in-memory map entry —
+   * there is no tool restriction to dispose any more.
    */
   releaseForceCompress = () => {
   };
@@ -13227,36 +13211,14 @@ var AcpCompactionEngine = class extends CompactionEngine {
         if (name === "commands") registerCommand();
       });
     }
-    const applyCompressOnly = (agent) => {
-      const sessionId = agent.session.id;
-      if (this.forceCompressReleases.has(sessionId)) return;
-      const tools2 = agent.ctx.get("tools");
-      if (tools2 === void 0) return;
-      try {
-        this.forceCompressReleases.set(sessionId, tools2.restrict({ allow: [COMPRESS_TOOL_NAME2] }));
-      } catch (error) {
-        ctx.logger.warn(`billion-context: forceCompress could not narrow the toolset for session ${sessionId}: ${String(error)}`);
-        this.forceCompressSessions.delete(sessionId);
-      }
-    };
-    const releaseCompressOnly = (sessionId) => {
-      const release = this.forceCompressReleases.get(sessionId);
-      if (release === void 0) return;
-      this.forceCompressReleases.delete(sessionId);
-      try {
-        release();
-      } catch (error) {
-        ctx.logger.warn(`billion-context: forceCompress release failed for session ${sessionId}: ${String(error)}`);
-      }
-    };
+    const FORCE_COMPRESS_INSTRUCTION = "COMPRESSION STILL REQUIRED \u2014 the previous nudge was not acted on. Call the compress tool NOW in this step and consume the ranges from the range table. Do not answer in prose and do not call any other tool until compress has succeeded.";
     this.releaseForceCompress = (sessionId) => {
       this.forceCompressSessions.delete(sessionId);
-      releaseCompressOnly(sessionId);
     };
     ctx.on("session/event", (session, event) => {
-      if (event.type === "compaction/summary" && this.forceCompressSessions.delete(session.id)) {
-        releaseCompressOnly(session.id);
-        ctx.logger.info(`billion-context: forceCompress released for session ${session.id} \u2014 compress succeeded`);
+      if (event.type === "compaction/summary" && this.forceCompressSessions.has(session.id)) {
+        this.releaseForceCompress(session.id);
+        ctx.logger.info(`billion-context: forceCompress escalation cleared for session ${session.id} \u2014 compress succeeded`);
       }
       if (event.type === "assistant/message") {
         const overflowAgent = this.overflowSessions.get(session);
@@ -13309,9 +13271,25 @@ var AcpCompactionEngine = class extends CompactionEngine {
           session.id,
           findOpenTurn(sessionEventsOf(session)) ?? 0
         );
-        applyCompressOnly(payload.agent);
       }
       return { kind: "enter", messages: [...decision.messages, outcome.message] };
+    });
+    ctx.on("agent/pre-step", async (payload, next) => {
+      const decision = await next();
+      if (decision.kind === "reject") return decision;
+      if (this.config.forceCompress !== "tools-only") return decision;
+      const session = payload.agent.session;
+      const pinnedTurn = this.forceCompressSessions.get(session.id);
+      if (pinnedTurn === void 0) return decision;
+      const openTurn = findOpenTurn(sessionEventsOf(session));
+      if (openTurn !== null && openTurn !== pinnedTurn) return decision;
+      return {
+        ...decision,
+        messages: [...decision.messages, createUserMessage3({
+          content: [{ type: "text", text: FORCE_COMPRESS_INSTRUCTION }],
+          source: { kind: "plugin:billion-context", form: "force-compress" }
+        })]
+      };
     });
     ctx.on("agent/pre-step", async (payload, next) => {
       const decision = await next();

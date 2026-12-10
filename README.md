@@ -46,7 +46,7 @@
 与 DSH 内置的自动压缩（用自动生成的摘要替换一段范围）不同，billion-context：
 
 - **模型驱动** —— 摘要由模型自己书写，没有第二次 LLM 摘要调用
-- **默认只建议、不强令** —— 自动策略默认只 *nudge*（提醒），是否压缩、何时压缩由模型决定（默认行为下唯一的例外：provider 确认的上下文超窗会让引擎自己抢救一次——见配置表的 `maxOverflowRetries`）。v0.5.2 起可用 `forceCompress: tools-only` 开启可选机械强制：nudge 触发后把模型工具收窄到只剩 `compress`，直到压缩成功落地（见配置表与设计文档）
+- **默认只建议、不强令** —— 自动策略默认只 *nudge*（提醒），是否压缩、何时压缩由模型决定（默认行为下唯一的例外：provider 确认的上下文超窗会让引擎自己抢救一次——见配置表的 `maxOverflowRetries`）。可用 `forceCompress: tools-only` 开启可选强指令档：nudge 触发后若模型未响应，从下一步起追加一条**恒定强指令**要求立即压缩（工具列表完全不变、prompt 尾部 KV 缓存可复用），压缩成功落地即解除（见配置表与设计文档）
 - **持久且可恢复** —— 压缩范围成为 checkpoint 节点，原文保留在 append-only 会话日志中；`decompress` 可恢复，`search_context` 可在块内查找
 - **长任务稳得住** —— 每一步都接着前面的成果走，关键结论持续可用、不断叠加，超长任务更容易跑完
 - **上下文始终精简** —— 每次请求都只用少量、精炼的上下文，只保留关键信息；不做大段统一压缩，细节不随之衰失，token 消耗自然更低
@@ -252,7 +252,7 @@ DSH 的每个模型请求都派生自其 append-only 会话日志（*surface*）
 | `autoTools` | `true` | 在 `ctx.tools` 注册四个模型工具 |
 | `autoCommand` | `true` | 在 `ctx.commands` 注册 `/acp-prune` 命令 |
 | `autoNudge` | `true` | 当内核建议时向 `agent/pre-step` 注入 nudge（运行时热调：`/acp-prune config`） |
-| `forceCompress` | `off` | （可选，v0.5.2，组合行专用）机械压缩强制档：`off` = 默认，nudge 仅建议；`tools-only` = 内核 nudge 触发后把该会话的模型工具**收窄到只剩 `compress`**（经宿主 `tools.restrict()`，按 agent 作用域隔离；v0.5.3 起不再改写请求 envelope——那在冻结请求上必崩），压缩成功落地（`compaction/summary`）即提前解锁——压缩失败、纯文本不调工具在**同一 turn 内**均保持强制。pin 绑定到**当前 turn**：新 turn 的第一个 pre-step 会清掉上一轮残留（用户手动停止 / 强制中断不会发 idle，故不能靠 idle 释放），新 turn 是否再次收窄取决于该 turn 是否再次触发 nudge——切换逻辑始终一致（nudge→收窄、成功→复位、新 turn→清空）。不提供 `tool_choice` 档（宿主 dsh-llm/pi-ai 无法交付），配置其它值构造期报错。设计、取舍与实测见 [docs/force-compress-design.md](docs/force-compress-design.md) |
+| `forceCompress` | `off` | （可选，组合行专用）压缩强指令档：`off` = 默认，nudge 仅建议；`tools-only` = 内核 nudge 触发后若该 turn 未压缩，从下一步起的 `agent/pre-step` 向 `decision.messages` 追加一条**恒定强指令**（`COMPRESSION STILL REQUIRED … call the compress tool NOW`），**工具列表完全不改动**——旧实现曾用 `tools.restrict()` 把工具收窄到只剩 `compress`，实测破坏 prompt 前缀缓存、压缩失败时把工具永久卡死、与同类插件 restrict 相交死锁，故移除。强指令文本不含动态步数/百分比，尾部 KV 可复用；压缩成功落地（`compaction/summary`）即解除，压缩失败/纯文本不调工具在**同一 turn 内**保持强指令。pin 绑定到**当前 turn**：新 turn 第一个 pre-step 清掉上一轮残留（用户停止/强制中断不发 idle，故不靠 idle 释放），新 turn 是否再发强指令取决于该 turn 是否再次 nudge（nudge→pin、成功→复位、新 turn→清空）。配置名 `tools-only` 保留仅为兼容既有组合，语义已是提示层强指令；不提供 `tool_choice` 档（宿主 dsh-llm/pi-ai 无法交付），配置其它值构造期报错。设计、取舍与实测见 [docs/force-compress-design.md](docs/force-compress-design.md) |
 | `maxOverflowRetries` | `1` | 宿主确认的上下文超窗（`CONTEXT_WINDOW_EXCEEDED`）自动抢救预算：超窗时引擎挑一段**最大且合规**的范围做一次紧急压缩（摘要是引擎自己写的标记，不调模型——请求刚被拒，本就没有模型回合可写摘要；原文都留在日志里，`search_context`/`decompress` 找得回来），然后应答宿主的 `agent/request-error` 让该请求重试。预算按请求计数，模型有进展（落一条 assistant 消息）或 agent 回到 idle 即重置；`0` 关闭这个自动动作（错误原样抛给用户）。这是 ACP 唯一的自动压缩动作——压力侧始终只 nudge、由模型决定（组合行专用，不进 settings 层；原理与取舍见 [docs/overflow-recovery-design.md](docs/overflow-recovery-design.md)） |
 | `settingsEnabled` | `true`（未配置即启用） | （可选）整体关闭运行时设置集成（组合行专用，不进 settings 层——开关不能关掉自己；关闭后组合行 `config:` 仍是唯一生效通道） |
 | `prompts` | — | （可选）自定义提示词文案：nudge / 范围表 / system prompt / 工具描述按槽位覆盖（模板 + 命名占位符，构造期校验；见上文「自定义提示词文案」与 [docs/configurable-prompts-design.md](docs/configurable-prompts-design.md)） |
