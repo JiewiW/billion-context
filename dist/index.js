@@ -4,7 +4,7 @@ import {
   ManualCompactionError
 } from "@deepseek-ai/dsh-compaction";
 
-// node_modules/.pnpm/acp-kernel@file+kernel/node_modules/acp-kernel/dist/chunk-H5KBAFEH.js
+// kernel/dist/chunk-H5KBAFEH.js
 import { createRequire } from "module";
 var REF_WIDTH = 5;
 var MIN_INDEX = 1;
@@ -255,7 +255,7 @@ function scrubLoneSurrogates(text) {
   return text.replace(/[\ud800-\udbff](?![\udc00-\udfff])/g, "\uFFFD").replace(/(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\uFFFD");
 }
 
-// node_modules/.pnpm/acp-kernel@file+kernel/node_modules/acp-kernel/dist/chunk-6ECDTFU5.js
+// kernel/dist/chunk-6ECDTFU5.js
 function createInitialState() {
   return {
     blocks: [],
@@ -320,7 +320,7 @@ function advanceSurvival(state, promotionThreshold) {
   }
 }
 
-// node_modules/.pnpm/acp-kernel@file+kernel/node_modules/acp-kernel/dist/chunk-OVXF3W7V.js
+// kernel/dist/chunk-OVXF3W7V.js
 var USER_VERBATIM_PROVENANCES = /* @__PURE__ */ new Set(["user-turn", "user-material"]);
 function isUserVerbatimProvenance(provenance) {
   return provenance !== void 0 && USER_VERBATIM_PROVENANCES.has(provenance);
@@ -1174,7 +1174,7 @@ function isObjWith(v, key, value) {
   return typeof v === "object" && v !== null && v[key] === value;
 }
 
-// node_modules/.pnpm/acp-kernel@file+kernel/node_modules/acp-kernel/dist/index.js
+// kernel/dist/index.js
 import { createHash } from "crypto";
 import { join } from "path";
 var CONTENT_HASH_ROOT = /^h_([0-9a-f]{16})(?:_\d+)?(?:#.*)?$/;
@@ -1367,7 +1367,12 @@ function syncBlocks(messages, state) {
 }
 function defaultConfig(modelContextLimit, overrides = {}) {
   const base = {
-    tiers: { enabled: true, tier2Trigger: 1e3, tier3Trigger: 2e3 },
+    // Block-count tier triggers: restored from the effectively-OFF 1000/2000
+    // to a reachable 3/6. The count path is additionally gated on the tier's
+    // pending token mass (>= minPressureBenefit) in compress.ts, so a bare
+    // stack of near-empty summaries can no longer force a useless distill —
+    // that was the reason these were raised to 1000/2000 in the first place.
+    tiers: { enabled: true, tier2Trigger: 3, tier3Trigger: 6 },
     nudge: {
       maxContextLimitPct: 0.75,
       minContextLimitPct: 0.45,
@@ -8042,8 +8047,8 @@ function decideNudge(input) {
   const t2Count = tiers[2]?.targetBlocks.length ?? 0;
   const t3Count = tiers[3]?.targetBlocks.length ?? 0;
   const absoluteFloorActive = !pressure && activeAbsoluteLine > 0 && tokenCount >= activeAbsoluteLine;
-  const t2CountReady = t2Count >= config.tiers.tier2Trigger;
-  const t3CountReady = t3Count >= config.tiers.tier3Trigger;
+  const t2CountReady = t2Count >= config.tiers.tier2Trigger && t2Pen >= minPressureBenefit;
+  const t3CountReady = t3Count >= config.tiers.tier3Trigger && t3Pen >= minPressureBenefit;
   if (pressure) {
     const candidates = [];
     if (!(t1HarvestStall && Math.max(t2Pen, t3Pen) >= minPressureBenefit)) {
@@ -8160,7 +8165,7 @@ function decideNudge(input) {
   } else {
     const tiersList = [1, 2, 3];
     const eligible = tiersList.filter((t) => config.tiers.enabled || t === 1);
-    const countReady = (t) => t === 2 ? t2Count >= config.tiers.tier2Trigger : t === 3 ? t3Count >= config.tiers.tier3Trigger : false;
+    const countReady = (t) => t === 2 ? t2Count >= config.tiers.tier2Trigger && t2Pen >= minPressureBenefit : t === 3 ? t3Count >= config.tiers.tier3Trigger && t3Pen >= minPressureBenefit : false;
     const ready = eligible.filter((t) => (tiers[t]?.pending ?? 0) >= tierThresholds[t]).map((t) => `T${t} ${tiers[t].pending}`);
     const readyCount = eligible.filter(
       (t) => (tiers[t]?.pending ?? 0) < tierThresholds[t] && countReady(t)
