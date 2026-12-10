@@ -1,6 +1,6 @@
 {
   "name": "billion-context",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Active Context Pruning (ACP) for the DeepSeek Harness — model-driven context management as a CompactionEngine backend.",
   "keywords": [
     "deepseek",
@@ -50,7 +50,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "tsup && tsc --emitDeclarationOnly",
+    "build": "npm run build:kernel && tsup && tsc --emitDeclarationOnly",
     "test": "node --import tsx --test tests/*.test.ts tests/kernel-upstream/*.test.ts",
     "build:kernel": "npm --prefix kernel run build"
   },

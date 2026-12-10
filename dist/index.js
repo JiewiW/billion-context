@@ -4,7 +4,7 @@ import {
   ManualCompactionError
 } from "@deepseek-ai/dsh-compaction";
 
-// kernel/dist/chunk-H5KBAFEH.js
+// node_modules/.pnpm/acp-kernel@file+kernel/node_modules/acp-kernel/dist/chunk-H5KBAFEH.js
 import { createRequire } from "module";
 var REF_WIDTH = 5;
 var MIN_INDEX = 1;
@@ -255,7 +255,7 @@ function scrubLoneSurrogates(text) {
   return text.replace(/[\ud800-\udbff](?![\udc00-\udfff])/g, "\uFFFD").replace(/(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\uFFFD");
 }
 
-// kernel/dist/chunk-6ECDTFU5.js
+// node_modules/.pnpm/acp-kernel@file+kernel/node_modules/acp-kernel/dist/chunk-6ECDTFU5.js
 function createInitialState() {
   return {
     blocks: [],
@@ -320,7 +320,7 @@ function advanceSurvival(state, promotionThreshold) {
   }
 }
 
-// kernel/dist/chunk-OVXF3W7V.js
+// node_modules/.pnpm/acp-kernel@file+kernel/node_modules/acp-kernel/dist/chunk-OVXF3W7V.js
 var USER_VERBATIM_PROVENANCES = /* @__PURE__ */ new Set(["user-turn", "user-material"]);
 function isUserVerbatimProvenance(provenance) {
   return provenance !== void 0 && USER_VERBATIM_PROVENANCES.has(provenance);
@@ -1174,7 +1174,7 @@ function isObjWith(v, key, value) {
   return typeof v === "object" && v !== null && v[key] === value;
 }
 
-// kernel/dist/index.js
+// node_modules/.pnpm/acp-kernel@file+kernel/node_modules/acp-kernel/dist/index.js
 import { createHash } from "crypto";
 import { join } from "path";
 var CONTENT_HASH_ROOT = /^h_([0-9a-f]{16})(?:_\d+)?(?:#.*)?$/;
