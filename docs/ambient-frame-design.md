@@ -48,7 +48,14 @@
 
 消息形状：`createUserMessage({ content:[{type:'text',text}], source:{ kind:'plugin:billion-context' } })`。`billion-context` 已在 `METADATA_PLUGINS`（`src/messages.ts`），因此该行归类 `metadata` → `isRealUserTurn` 返回 `false` → **不会**被误判成用户发言，也不会赢得用户回合保护。
 
-**去重**：当前回合内，若 surface 上最新一条 `[ACP-STATE]` 行的**正文**（标记行之后）与本次相同，则跳过。比较正文而非全文，因为标记行只差 `turn=`。扫 surface 而非 log：已被压掉的帧模型看不见，拿它去重会压掉模型真正丢失的信息。
+**去重**：比较的是帧的**身份**（`ambientIdentityOf`，`src/ambient.ts`）——整行去掉 elapsed 时间字段之后的文本。两半都load-bearing：
+
+- **elapsed 字段剔除**：`elapsedOf` 是墙上时钟读数，所以描述一个**未变化的运行中任务**的帧，每一步都会和它自己的上一份不同。按全文比较，这个闸对运行中任务**永不生效**，于是每步注入一条新帧——每条都是一条新的 tail 行，为**零新信息**打断 prompt 前缀缓存（实测：一个 16 步的回合里 8 条帧，每步一条，全部描述同一个**已退出**的 bash 任务）。
+- **`turn=` 戳保留**：回合内戳不可能变，同正文即同一行（跳过）。跨回合戳**必须**不同——沿用上一回合的行会让帧带着一个已不再 open 的回合号，而 `ambientGuardSeqOf` 正是拿内嵌序号与 open 回合比对，那会**一条都不保护**（用一个消息换掉整个保护，不划算）。
+
+剔除只针对**独立的** elapsed 字段（两侧为空白或行首尾）；任务 label 被 `JSON.stringify` 引号包裹，里面恰好含 `5m` 这类字样不会被误删（`ambient 11c` 钉住）。所有**可行动**的信息都留在身份里：状态词（含 `exited(码)`）、任务 id、label、progress、行的顺序——所以任务启动/结束/进度变化/新回合接管都仍会重新注入，只有秒数在走不再注入。
+
+扫 surface 而非 log：已被压掉的帧模型看不见，拿它去重会压掉模型真正丢失的信息。
 
 **错误姿态**：provider 抛错 → `logger.warn` + 返回未改动的 decision。状态帧是优化，不是正确性要求。
 
@@ -109,12 +116,12 @@
 
 另：`ambient.enabled` / `ambient.maxChars` 是标量，可以进配置；`ambientProvider` 不能——这条差异在 `src/config.ts` 的 `AmbientConfig` 注释里写死，防止后人"顺手"把它挪进 settings。
 
-## 8. 测试（`tests/ambient-frame.test.ts`，18 条）
+## 8. 测试（`tests/ambient-frame.test.ts`，24 条）
 
 | 组 | 断言 |
 |---|---|
 | 注入形状 | 标记由引擎写、回合号可读回；同插件名的非帧行（compress-pair stub）不被误判；空台账仍报且说明范围；截断有标记且不吃掉标记行；running 优先、settled 新→旧；`exited(码)` 透传 |
-| 回合内保护 | 一回合三帧只保最新；`turn/end` 后一条都不保且旧帧可压；**陈旧 open turn 下旧回合的帧不受保护**；硬拒集与范围表几何对同一行结论一致；同正文去重、正文变化则注入 |
+| 回合内保护 | 一回合三帧只保最新；`turn/end` 后一条都不保且旧帧可压；**陈旧 open turn 下旧回合的帧不受保护**；硬拒集与范围表几何对同一行结论一致；**身份去重**（turn 戳参与、elapsed 秒数不参与）、状态/退出码/进度/任务增减变化则注入、label 里的时间字样不被误删；**端到端**：同一运行中任务连续多步只注入一次，任务结束与新回合各重新注入一次 |
 | 摘要闸 | 只认标记；含标记的摘要被拒且**块数与 surface 节点数都不变**；同一跨度换干净摘要仍能落地（不是无差别拒绝） |
 | 引擎接线 | provider 返回 null → decision **原样返回**（最坏情形：默认 handler 给空数组）；正文成为一条 tail 行；`ambient.enabled:false` 完全不注入；provider 抛错只损失帧不损失回合 |
 

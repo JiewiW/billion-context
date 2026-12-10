@@ -27,15 +27,20 @@ import { makeTools, summaryCoversAmbientFrame, type ToolEnvironment } from '../s
 import { ambientGuardSeqOf, buildCompressibleSeqRanges, guardedSurfaceSeqsOf, findOpenTurn } from '../src/region.ts'
 import { DEFAULT_PROMPTS } from '../src/prompts.ts'
 import { AMBIENT_FRAME_PREFIX, ambientTurnOfText, isAmbientRow } from '../src/messages.ts'
-import { ambientBodyOf, composeAmbientFrame, renderAmbientBody, type AmbientJobView } from '../src/ambient.ts'
+import { ambientBodyOf, ambientIdentityOf, composeAmbientFrame, renderAmbientBody, type AmbientJobView } from '../src/ambient.ts'
 import { appendTurn, appendUser, appendAssistant, appendToolCall, appendToolResult, buildTextSession, longText, wholeSurfaceRangeView } from './helpers.ts'
 
 // ── fixtures ────────────────────────────────────────────────────────────────
 
 /** Append one frame row exactly as the pre-step listener does. */
 function appendFrame(session: Session, turn: number, body: string): number {
+  return appendAmbientRow(session, composeAmbientFrame(turn, body))
+}
+
+/** Append an already-composed frame TEXT (marker line included), as the host does. */
+function appendAmbientRow(session: Session, text: string): number {
   session.append('user/message', createUserMessage({
-    content: [{ type: 'text', text: composeAmbientFrame(turn, body) }],
+    content: [{ type: 'text', text }],
     source: { kind: 'plugin:billion-context' },
   }), { surfaceOp: 'append' })
   const nodes = session.surface.nodes
@@ -255,7 +260,7 @@ test('ambient 10: hard-reject set and range-table geometry agree on the frame', 
   assert.deepEqual(covering, [], 'no offered range covers the guarded frame — the model is never shown a range it would be refused')
 })
 
-test('ambient 11: dedup keys on the whole row, so a new turn re-injects even with identical jobs', () => {
+test('ambient 11: dedup keys on the frame IDENTITY — turn stamp in, elapsed seconds out', () => {
   const body = 'running job-a 4m'
   const sameTurnA = composeAmbientFrame(1, body)
   const sameTurnB = composeAmbientFrame(1, body)
@@ -267,8 +272,73 @@ test('ambient 11: dedup keys on the whole row, so a new turn re-injects even wit
     nextTurn,
     'across turns the row MUST differ: reusing turn=1 would leave the frame stamped with a turn that is no longer open, and ambientGuardSeqOf would guard nothing',
   )
-  const changed = composeAmbientFrame(1, 'running job-a 5m')
-  assert.notEqual(sameTurnA, changed, 'a changed body is new information and must inject')
+  const changed = composeAmbientFrame(1, 'running job-b 4m')
+  assert.notEqual(
+    ambientIdentityOf(sameTurnA),
+    ambientIdentityOf(changed),
+    'a changed STATUS/progress/id/label is new information and must inject',
+  )
+})
+
+test('ambient 11b: elapsed seconds alone do NOT re-inject — the per-step cache break is gone', () => {
+  // The regression this pins: `elapsedOf` is a wall clock reading, so the raw
+  // text of a frame describing one unchanged live job differs on every step.
+  // Under whole-text dedup it re-injected once per step; each row is a fresh
+  // tail message that invalidates the prompt-prefix cache for zero new
+  // information (measured: 8 frames in a 16-step turn, one per step, all
+  // describing the same already-exited job).
+  const a = composeAmbientFrame(7, 'running bash-d6f1e3aa "pnpm build" 0s')
+  const b = composeAmbientFrame(7, 'running bash-d6f1e3aa "pnpm build" 6s')
+  const c = composeAmbientFrame(7, 'running bash-d6f1e3aa "pnpm build" 51s')
+  const minutes = composeAmbientFrame(7, 'running bash-d6f1e3aa "pnpm build" 12m')
+  assert.notEqual(a, b, 'the rendered rows genuinely differ (this is what defeated whole-text dedup)')
+  assert.equal(ambientIdentityOf(a), ambientIdentityOf(b), 'but they are the SAME frame: only the clock moved')
+  assert.equal(ambientIdentityOf(a), ambientIdentityOf(c), 'seconds keep ticking without re-injecting')
+  assert.equal(ambientIdentityOf(a), ambientIdentityOf(minutes), 'the s → m unit change is still the same frame')
+
+  // A settled job: the elapsed field keeps ticking after exit, same rule.
+  const exitedA = composeAmbientFrame(7, 'exited(0) bash-abc "pytest" 0s')
+  const exitedB = composeAmbientFrame(7, 'exited(0) bash-abc "pytest" 23s')
+  assert.equal(ambientIdentityOf(exitedA), ambientIdentityOf(exitedB), 'an exited job does not re-inject on elapsed')
+
+  // Everything actionable survives the strip.
+  assert.notEqual(
+    ambientIdentityOf('exited(0) bash-abc "pytest" 5s'),
+    ambientIdentityOf('exited(3) bash-abc "pytest" 5s'),
+    'a changed EXIT CODE is new information',
+  )
+  assert.notEqual(
+    ambientIdentityOf('running bash-abc "pytest" 5s'),
+    ambientIdentityOf('exited(0) bash-abc "pytest" 5s'),
+    'a status transition is new information',
+  )
+  assert.notEqual(
+    ambientIdentityOf('running bash-abc "pytest" 5s progress 3/10'),
+    ambientIdentityOf('running bash-abc "pytest" 5s progress 7/10'),
+    'progress is new information',
+  )
+  assert.notEqual(
+    ambientIdentityOf('running bash-abc "build" 5s\nrunning bash-def "test" 5s'),
+    ambientIdentityOf('running bash-def "test" 5s'),
+    'a job joining/leaving the ledger is new information',
+  )
+  // Across turns the stamp still forces a re-inject (guard set correctness).
+  assert.notEqual(
+    ambientIdentityOf(composeAmbientFrame(7, 'running bash-abc "x" 5s')),
+    ambientIdentityOf(composeAmbientFrame(8, 'running bash-abc "x" 5s')),
+    'the turn stamp is part of the identity, so a new turn re-injects',
+  )
+})
+
+test('ambient 11c: a label that merely CONTAINS an elapsed-looking token is never stripped', () => {
+  // Labels are JSON.stringify-quoted, so a `5m` inside one is followed by `"`,
+  // not by whitespace/end — the field regex must not eat it.
+  const withLabel = 'exited(0) bash-abc "pnpm build 5m" 3s'
+  assert.equal(
+    ambientIdentityOf(withLabel),
+    'exited(0) bash-abc "pnpm build 5m" ',
+    'only the standalone trailing elapsed field is removed; the label keeps its text',
+  )
 })
 
 // ── 3. the summary gate ─────────────────────────────────────────────────────
@@ -421,6 +491,66 @@ test('ambient 19: the frame is stamped with the session\'s REAL open turn, never
   const nodes = session.surface.nodes
   const frameSeq = nodes[nodes.length - 1]!
   assert.equal(ambientGuardSeqOf(session), frameSeq, 'and the frame is the guarded row — the protection the old stamp silently lost')
+})
+
+test('ambient 20: a live job does NOT re-inject on every step — the measured cache break, end to end', async () => {
+  // The regression this pins, in the shape it was measured in: ONE unchanged
+  // running job, several consecutive steps of the SAME turn, each rebuild
+  // reading a LATER wall clock. Under whole-text dedup every step injected a
+  // fresh frame (real session: 8 frames across a 16-step turn, one per step,
+  // all describing the same already-exited bash job), and every injected row is
+  // a new tail message that invalidates the prompt-prefix cache for zero new
+  // information.
+  const session = buildTextSession(4)
+  const config = {
+    autoNudge: false,
+    autoTools: false,
+    autoCommand: false,
+    // The provider re-renders on every call, exactly like the real job ledger:
+    // same job, same status, a clock that keeps moving.
+    ambientProvider: () => `running bash-d6f1e3aa "pnpm build" ${elapsedCalls++}s`,
+  }
+  let elapsedCalls = 0
+
+  // Step 1: nothing on the surface yet — the frame lands.
+  const first = await runPreStep(config, session, [])
+  assert.equal(first.messages.length, 1, 'the first frame of the turn is injected')
+  const firstText = textOfMessage(first.messages[0]!)
+  appendAmbientRow(session, firstText)
+
+  // Step 2 with a DIFFERENT rendered elapsed: same job, so no re-injection.
+  const second = await runPreStep(config, session, [])
+  assert.deepEqual(
+    second.messages,
+    [],
+    'a later step whose only difference is the elapsed clock must not inject — this is the per-step cache break',
+  )
+
+  // Step 3, further along: still the same frame.
+  const third = await runPreStep(config, session, [])
+  assert.deepEqual(third.messages, [], 'the clock keeps moving; the frame does not re-inject')
+
+  // A REAL change still injects: the job finishes.
+  const settled = await runPreStep(
+    { ...config, ambientProvider: () => 'exited(0) bash-d6f1e3aa "pnpm build" 41s' },
+    session,
+    [],
+  )
+  assert.equal(settled.messages.length, 1, 'a status transition IS new information and re-injects')
+  appendAmbientRow(session, textOfMessage(settled.messages[0]!))
+
+  // And a new turn re-injects even with an identical body, because the stamp
+  // is part of the identity (the guard set reads it).
+  endTurn(session, 1)
+  appendTurn(session, 2)
+  appendUser(session, longText('next question', 5))
+  const nextTurn = await runPreStep(
+    { ...config, ambientProvider: () => 'exited(0) bash-d6f1e3aa "pnpm build" 41s' },
+    session,
+    [],
+  )
+  assert.equal(nextTurn.messages.length, 1, 'a new turn re-injects — the turn stamp is load-bearing for the guard set')
+  assert.equal(ambientTurnOfText(textOfMessage(nextTurn.messages[0]!)), 2, 'and it carries the NEW turn ordinal')
 })
 
 test('ambient 17: ambient.enabled false disables injection entirely', async () => {

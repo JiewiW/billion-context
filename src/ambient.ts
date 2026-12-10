@@ -87,6 +87,38 @@ function rowOf(job: AmbientJobView, now: number): string {
 }
 
 /**
+ * One rendered elapsed token (`4s` / `12m` / `3h`) as a STANDALONE field.
+ *
+ * Anchored on whitespace on both sides so a job LABEL that merely contains such
+ * a token (`"pnpm build 5m"` — quoted by `JSON.stringify`, so followed by `"`)
+ * is never mistaken for one. Captured group keeps the leading separator so
+ * stripping leaves the row's spacing intact.
+ */
+const ELAPSED_FIELD = /(^|[ \n])\d+[smh](?=[ \n]|$)/g
+
+/**
+ * The DE-DUPLICABLE identity of a rendered frame: the whole row minus its
+ * elapsed-time fields.
+ *
+ * Why this exists: `elapsedOf` is a wall clock reading, so a frame carrying a
+ * live job differs from its own previous copy on EVERY step even when nothing
+ * the model can act on has changed. Dedup compared the raw text, so
+ * `latestAmbientTextOf(session) === text` was never true for a running job and
+ * the frame re-injected once per step — each injection a fresh tail row that
+ * breaks the prompt-prefix cache for zero new information (measured: 8 frames
+ * in a 16-step turn, one per step, all describing the same already-exited job).
+ *
+ * Everything that IS actionable stays in the identity: status word (including
+ * `exited(0)` exit codes), job id, label, progress, the ordering of rows, and
+ * the marker's `turn=` stamp — so a job starting, finishing, changing progress,
+ * or a new turn taking over all still re-inject, while the seconds ticking on an
+ * unchanged job no longer do.
+ */
+export function ambientIdentityOf(frameText: string): string {
+  return frameText.replace(ELAPSED_FIELD, '$1')
+}
+
+/**
  * Running jobs first (they are the actionable ones — the model must know a job
  * is still writing to an output file before it starts a second one), then the
  * most recently settled. Ties keep the registry's own registration order.

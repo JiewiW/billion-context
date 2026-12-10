@@ -59,7 +59,7 @@ import {
 } from './region.ts'
 import { allLogMessages, extractEventText, isAmbientRow, overflowMarkerSummary, surfaceCoreMessages, surfaceEventsOf, toolCallIdOfResultEvent, traceSessionEvents } from './messages.ts'
 import { eventAtOf, sessionEventsOf } from './session-events.ts'
-import { composeAmbientFrame, renderAmbientBody, type AmbientJobRegistry } from './ambient.ts'
+import { ambientIdentityOf, composeAmbientFrame, renderAmbientBody, type AmbientJobRegistry } from './ambient.ts'
 import { shadowedTokensViaMeter } from './host-tokens.ts'
 import { DEFAULT_AMBIENT_MAX_CHARS, kernelConfigFor, type AmbientConfig } from './config.ts'
 import {
@@ -81,7 +81,7 @@ import { PRESETS, PRESET_NAMES, isPresetName, resolvePreset, type NudgePreset, t
 
 export { AcpStateStore } from './state.ts'
 export { DEFAULT_AMBIENT_MAX_CHARS, kernelConfigFor, type AmbientConfig, type KernelConfigInput } from './config.ts'
-export { composeAmbientFrame, renderAmbientBody, type AmbientJobRegistry, type AmbientJobView } from './ambient.ts'
+export { ambientIdentityOf, composeAmbientFrame, renderAmbientBody, type AmbientJobRegistry, type AmbientJobView } from './ambient.ts'
 export { AMBIENT_FRAME_PREFIX, ambientTurnOfText, isAmbientRow } from './messages.ts'
 export { ambientGuardSeqOf } from './region.ts'
 export {
@@ -1022,14 +1022,24 @@ export class AcpCompactionEngine extends CompactionEngine {
       // "no jobs running". Same source as nudge.ts / region.ts.
       const turn = findOpenTurn(sessionEventsOf(session)) ?? 0
       const text = composeAmbientFrame(turn, body)
-      // Dedup compares the FULL row, turn stamp included — deliberately not just
-      // the body. Within one turn the stamp cannot differ, so an identical body
-      // is an identical row (skip). Across turns the stamp MUST differ: reusing
-      // the previous turn's row would leave the frame stamped with a turn that is
-      // no longer open, and `ambientGuardSeqOf` would then guard nothing (it
-      // matches the embedded ordinal against the open turn). Suppressing the
-      // re-injection there would trade one message for losing the protection.
-      if (latestAmbientTextOf(session) === text) return decision
+      // Dedup compares the frame's IDENTITY — the full row minus the elapsed-time
+      // fields — turn stamp included. Two deliberate halves:
+      //
+      //  · elapsed fields OUT: `elapsedOf` is a wall clock reading, so a frame
+      //    describing a live job differs from its own previous copy on every
+      //    step even when nothing actionable changed. Comparing raw text made
+      //    this check never fire for a running job and re-injected the frame once
+      //    per step — each row invalidating the prompt-prefix cache for zero new
+      //    information (measured: 8 frames in one 16-step turn, all describing
+      //    the same already-exited job). See `ambientIdentityOf`.
+      //  · turn stamp IN: within one turn an identical body is an identical row
+      //    (skip). Across turns the stamp MUST differ — reusing the previous
+      //    turn's row would leave the frame stamped with a turn that is no longer
+      //    open, and `ambientGuardSeqOf` would then guard nothing (it matches the
+      //    embedded ordinal against the open turn), trading one message for
+      //    losing the protection entirely.
+      const previous = latestAmbientTextOf(session)
+      if (previous !== null && ambientIdentityOf(previous) === ambientIdentityOf(text)) return decision
       return {
         kind: 'enter',
         messages: [...decision.messages, createUserMessage({
