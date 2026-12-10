@@ -4,7 +4,7 @@ import {
   ManualCompactionError
 } from "@deepseek-ai/dsh-compaction";
 
-// kernel/dist/chunk-H5KBAFEH.js
+// node_modules/.pnpm/acp-kernel@file+kernel/node_modules/acp-kernel/dist/chunk-H5KBAFEH.js
 import { createRequire } from "module";
 var REF_WIDTH = 5;
 var MIN_INDEX = 1;
@@ -255,7 +255,7 @@ function scrubLoneSurrogates(text) {
   return text.replace(/[\ud800-\udbff](?![\udc00-\udfff])/g, "\uFFFD").replace(/(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\uFFFD");
 }
 
-// kernel/dist/chunk-6ECDTFU5.js
+// node_modules/.pnpm/acp-kernel@file+kernel/node_modules/acp-kernel/dist/chunk-6ECDTFU5.js
 function createInitialState() {
   return {
     blocks: [],
@@ -320,7 +320,7 @@ function advanceSurvival(state, promotionThreshold) {
   }
 }
 
-// kernel/dist/chunk-OVXF3W7V.js
+// node_modules/.pnpm/acp-kernel@file+kernel/node_modules/acp-kernel/dist/chunk-OVXF3W7V.js
 var USER_VERBATIM_PROVENANCES = /* @__PURE__ */ new Set(["user-turn", "user-material"]);
 function isUserVerbatimProvenance(provenance) {
   return provenance !== void 0 && USER_VERBATIM_PROVENANCES.has(provenance);
@@ -1174,7 +1174,7 @@ function isObjWith(v, key, value) {
   return typeof v === "object" && v !== null && v[key] === value;
 }
 
-// kernel/dist/index.js
+// node_modules/.pnpm/acp-kernel@file+kernel/node_modules/acp-kernel/dist/index.js
 import { createHash } from "crypto";
 import { join } from "path";
 var CONTENT_HASH_ROOT = /^h_([0-9a-f]{16})(?:_\d+)?(?:#.*)?$/;
@@ -10539,6 +10539,19 @@ function isToolEvent(event) {
 function isSystemNode(event) {
   return event.type === "system/message";
 }
+function sourceTagOfEvent(event) {
+  const text = extractEventText(event);
+  if (isAmbientRow(event)) return "host-frame";
+  if (event.type !== "user/message" && isToolEvent(event)) return "tool";
+  const provenance = provenanceOfEvent(event, text);
+  if (provenance === "host-content") return "runtime-meta";
+  if (provenance === "engine-metadata") return "metadata";
+  if (provenance === "checkpoint") return "summary";
+  if (provenance === "host-policy") return "policy";
+  if (provenance === "relay") return "relay";
+  if (provenance === "user-turn" || provenance === "user-material") return "user";
+  return void 0;
+}
 function toolCallIdsOfEvent(event) {
   if (event.type !== "assistant/message") return [];
   const content = event.data.message?.content;
@@ -10811,7 +10824,7 @@ function compressibleSegmentsOf(session, fromIndex, toIndex, protectedSeqs, medi
     const seq = nodes[index];
     if (seq === void 0) continue;
     const event = eventAtOf(session, seq);
-    if (event === void 0 || protectedSeqs.has(seq) || isCheckpointNode(event) || isSystemNode(event) || classifySurfaceEvent(event) === "instruction") {
+    if (event === void 0 || protectedSeqs.has(seq) || isCheckpointNode(event) || isSystemNode(event) || classifySurfaceEvent(event) === "instruction" || isAmbientRow(event)) {
       flush();
       continue;
     }
@@ -10823,6 +10836,7 @@ function compressibleSegmentsOf(session, fromIndex, toIndex, protectedSeqs, medi
       const provenance = provenanceOfEvent(event, extractEventText(event));
       return provenance === "user-turn" || provenance === "user-material";
     })();
+    const sourceTag = sourceTagOfEvent(event);
     if (current === null) {
       current = {
         start: seq,
@@ -10831,6 +10845,7 @@ function compressibleSegmentsOf(session, fromIndex, toIndex, protectedSeqs, medi
         tokens,
         toolCount: isTool ? 1 : 0,
         userTurnCount: isUserTurn ? 1 : 0,
+        sourceCounts: /* @__PURE__ */ new Map(),
         images: attachments.images,
         files: attachments.files
       };
@@ -10844,9 +10859,16 @@ function compressibleSegmentsOf(session, fromIndex, toIndex, protectedSeqs, medi
       current.images += attachments.images;
       current.files += attachments.files;
     }
+    if (sourceTag !== void 0) {
+      current.sourceCounts.set(sourceTag, (current.sourceCounts.get(sourceTag) ?? 0) + 1);
+    }
   }
   flush();
   return segments;
+}
+function sourceLabelOf2(counts) {
+  if (counts.size === 0) return void 0;
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([tag, n]) => `${tag}\xD7${n}`).join(",");
 }
 function buildCompressibleSeqRanges(session, kernelView, opts = {}) {
   stripOrphanedSurfaceToolMessages(session);
@@ -10879,7 +10901,8 @@ function buildCompressibleSeqRanges(session, kernelView, opts = {}) {
           toolPct: segment.count > 0 ? Math.round(segment.toolCount / segment.count * 100) : 0,
           images: segment.images,
           files: segment.files,
-          userTurns: segment.userTurnCount
+          userTurns: segment.userTurnCount,
+          source: sourceLabelOf2(segment.sourceCounts)
         });
       } catch {
       }
@@ -11162,7 +11185,7 @@ var NUDGE_ALLOWED = {
 var RANGE_TABLE_ALLOWED = {
   header: /* @__PURE__ */ new Set(["surface"]),
   title: /* @__PURE__ */ new Set(["count"]),
-  line: /* @__PURE__ */ new Set(["start", "end", "count", "tokens", "toolPct", "textPct", "media", "composition"]),
+  line: /* @__PURE__ */ new Set(["start", "end", "count", "tokens", "toolPct", "textPct", "media", "composition", "source"]),
   footer: /* @__PURE__ */ new Set()
 };
 var TOOLS_ALLOWED = {
@@ -11240,7 +11263,7 @@ var DEFAULT_PROMPTS = {
   rangeTable: {
     header: "Surface: {surface}",
     title: "Compressible ranges ({count}, oldest first; exact surface seqs \u2014 usable as-is):",
-    line: "  - seq {start}..{end} \u2014 {count} messages, ~{tokens} tokens [tool {toolPct}% | text {textPct}%]{media}{composition}",
+    line: "  - seq {start}..{end} \u2014 {count} messages, ~{tokens} tokens [tool {toolPct}% | text {textPct}%]{media}{composition}{source}",
     footer: "Compress with: compress({ content: [{ startSeq, endSeq, summary }] }) \u2014 content is an array: batch multiple unrelated segments in one call, each entry its own block. Keep ranges disjoint.\nSnapshot taken at nudge time: the seqs go stale once the surface moves (a later compress shadows them), so re-run acp_status for fresh refs before compressing.\nBefore you compress any row above, confirm it is truly consumed \u2014 if a span still holds live task state (where you are in the task / open TODOs, paths already ruled out, artifacts already done and where they live), carry that state into your summary or keep the span live. Compressing an in-progress span without carrying its state forces a full re-run afterward."
   },
   tools: {
@@ -11315,6 +11338,11 @@ function compositionSuffixOf(range) {
   if (typeof turns !== "number" || !Number.isFinite(turns) || turns <= 0) return "";
   return ` | user ${turns}`;
 }
+function sourceSuffixOf(range) {
+  const source = range.source;
+  if (typeof source !== "string" || source.length === 0) return "";
+  return ` | src:${source}`;
+}
 function meterMediaPriceResolver(agent, session) {
   let prices = null;
   return (seq) => {
@@ -11338,7 +11366,8 @@ function rangeTable(session, kernelView, prompts = DEFAULT_RESOLVED, mediaPriceO
       toolPct: range.toolPct,
       textPct: 100 - range.toolPct,
       media: mediaSuffixOf(range),
-      composition: compositionSuffixOf(range)
+      composition: compositionSuffixOf(range),
+      source: sourceSuffixOf(range)
     })
   );
   return [

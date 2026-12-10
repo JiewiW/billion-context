@@ -222,6 +222,13 @@ export interface SeqCompressibleRange {
      * 按角色算会把它们数成用户发言（这正是本轮要修的那类误判）。
      */
     readonly userTurns: number;
+    /**
+     * 范围表行的来源身份标签（建议 1）。让模型一眼看出这一行是"真人说的话"还是
+     * "宿主/运行时每轮重建的快照"——后者压缩了也不会持久（下一轮宿主重新注入），
+     * 前者才需要承担保真责任。取自各 seq 的来源分类，取不到时留空（不编造）。
+     * 形如 `host-frame` / `runtime-meta` / `user` / `tool` / `summary` / `mixed`。
+     */
+    readonly source?: string;
 }
 /**
  * Per-seq provider-anchored price for non-text blocks (see `mediaPriceViaMeter`

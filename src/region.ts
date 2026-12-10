@@ -775,6 +775,13 @@ export interface SeqCompressibleRange {
    * 按角色算会把它们数成用户发言（这正是本轮要修的那类误判）。
    */
   readonly userTurns: number
+  /**
+   * 范围表行的来源身份标签（建议 1）。让模型一眼看出这一行是"真人说的话"还是
+   * "宿主/运行时每轮重建的快照"——后者压缩了也不会持久（下一轮宿主重新注入），
+   * 前者才需要承担保真责任。取自各 seq 的来源分类，取不到时留空（不编造）。
+   * 形如 `host-frame` / `runtime-meta` / `user` / `tool` / `summary` / `mixed`。
+   */
+  readonly source?: string
 }
 
 /**
@@ -809,6 +816,33 @@ function isToolEvent(event: SessionEvent): boolean {
  */
 function isSystemNode(event: SessionEvent): boolean {
   return event.type === 'system/message'
+}
+
+/**
+ * 建议 1：把一个 surface 事件归成稳定的范围表来源标签，供模型判断"这一行压了
+ * 是否持久"。顺序刻意把宿主帧/运行时快照放在真人发言之前：三者都是 `role=user`，
+ * 只有先看来源字段才不会把每轮重建的宿主内容误标成 `user`。
+ *
+ * 取不到可靠身份时返回 undefined —— 渲染层留空，绝不编造（沿用 TASK-10 的
+ * "取不到就留空"纪律）。
+ */
+function sourceTagOfEvent(event: SessionEvent): string | undefined {
+  const text = extractEventText(event)
+  // 每轮由宿主重建的状态帧：压掉也会在下一轮被重新注入，零持久收益。
+  if (isAmbientRow(event)) return 'host-frame'
+  // assistant / tool 事件在 provenanceOfEvent 里统一落到 'user-turn'（它们不
+  // 投影成 user），所以工具判定必须放在 provenance 分支之前。
+  if (event.type !== 'user/message' && isToolEvent(event)) return 'tool'
+  const provenance = provenanceOfEvent(event, text)
+  // 运行时上下文/ptc-mode 等宿主内容通道（provenance 'host-content'）：内容由
+  // 宿主拼接，模型压完不会改变后续注入，标出来让模型自己权衡。
+  if (provenance === 'host-content') return 'runtime-meta'
+  if (provenance === 'engine-metadata') return 'metadata'
+  if (provenance === 'checkpoint') return 'summary'
+  if (provenance === 'host-policy') return 'policy'
+  if (provenance === 'relay') return 'relay'
+  if (provenance === 'user-turn' || provenance === 'user-material') return 'user'
+  return undefined
 }
 
 /** Tool-call ids carried by one assistant surface message. */
@@ -1337,6 +1371,8 @@ interface CompressibleSegment {
    *  范围表据此标出「这一行里有多少是用户本人说的」，让模型知道压缩它要担多少
    *  保真责任。取自来源标签，不是按 role === 'user' 数（那会把宿主注入行数进来）。 */
   userTurnCount: number
+  /** 建议 1：段内各来源标签的条数，供范围表标注这一行的来源身份。 */
+  sourceCounts: Map<string, number>
   images: number
   files: number
 }
@@ -1387,6 +1423,13 @@ function compressibleSegmentsOf(
       // (instruction hygiene PR2). Engine-authored metadata rows (nudge echo,
       // compress-pair stub) intentionally fall through and stay foldable.
       || classifySurfaceEvent(event) === 'instruction'
+      // 建议 2：宿主状态帧 `[ACP-STATE]` 每轮按实时状态重建 —— 当前轮的那一
+      // 份已被 ambientGuardSeqOf 硬守卫（见 protectedSurfaceSeqs），而 OLD 帧
+      // 一旦被压掉，下一轮宿主照样重新注入，零持久收益；更糟的是模型若把帧
+      // 文本写进 summary 会被 summary gate 硬拒（session-3c447ec6 实测）。
+      // 因此所有帧一律不做可压缩段，作为一个 barrier 结束当前段。压缩帧本身
+      // 从来不是有效清理，模型也不需要看到它。
+      || isAmbientRow(event)
     ) {
       flush()
       continue
@@ -1413,6 +1456,7 @@ function compressibleSegmentsOf(
         const provenance = provenanceOfEvent(event, extractEventText(event))
         return provenance === 'user-turn' || provenance === 'user-material'
       })()
+    const sourceTag = sourceTagOfEvent(event)
     if (current === null) {
       current = {
         start: seq,
@@ -1421,6 +1465,7 @@ function compressibleSegmentsOf(
         tokens,
         toolCount: isTool ? 1 : 0,
         userTurnCount: isUserTurn ? 1 : 0,
+        sourceCounts: new Map<string, number>(),
         images: attachments.images,
         files: attachments.files,
       }
@@ -1434,9 +1479,25 @@ function compressibleSegmentsOf(
       current.images += attachments.images
       current.files += attachments.files
     }
+    if (sourceTag !== undefined) {
+      current.sourceCounts.set(sourceTag, (current.sourceCounts.get(sourceTag) ?? 0) + 1)
+    }
   }
   flush()
   return segments
+}
+
+/**
+ * 建议 1：把一段的来源计数渲染成范围表的简短来源标签。
+ * 单来源直接给名字；多来源按条数降序拼成 `tag×n`，让模型看清这一行的成分
+ * （例：`tool×10,user×1`）。无来源计数返回 undefined —— 渲染层留空。
+ */
+function sourceLabelOf(counts: ReadonlyMap<string, number>): string | undefined {
+  if (counts.size === 0) return undefined
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([tag, n]) => `${tag}×${n}`)
+    .join(',')
 }
 
 /**
@@ -1509,6 +1570,7 @@ export function buildCompressibleSeqRanges(
           images: segment.images,
           files: segment.files,
           userTurns: segment.userTurnCount,
+          source: sourceLabelOf(segment.sourceCounts),
         })
       } catch {
         // Cannot be balanced into a compressible span — skip.

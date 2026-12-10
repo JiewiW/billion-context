@@ -25,6 +25,7 @@ import { AcpStateStore } from '../src/state.ts'
 import { AcpCompactionEngine } from '../src/index.ts'
 import { makeTools, summaryCoversAmbientFrame, type ToolEnvironment } from '../src/tools.ts'
 import { ambientGuardSeqOf, buildCompressibleSeqRanges, guardedSurfaceSeqsOf, findOpenTurn } from '../src/region.ts'
+import { DEFAULT_PROMPTS } from '../src/prompts.ts'
 import { AMBIENT_FRAME_PREFIX, ambientTurnOfText, isAmbientRow } from '../src/messages.ts'
 import { ambientBodyOf, composeAmbientFrame, renderAmbientBody, type AmbientJobView } from '../src/ambient.ts'
 import { appendTurn, appendUser, appendAssistant, appendToolCall, appendToolResult, buildTextSession, longText, wholeSurfaceRangeView } from './helpers.ts'
@@ -455,3 +456,53 @@ test('ambient 18: a throwing provider is skipped, never fatal', async () => {
   assert.equal(decision.kind, 'enter', 'the step still runs')
   assert.deepEqual(decision.messages, [], 'and carries no frame — the failure costs the frame, not the turn')
 })
+
+// ── 4. range-table contract (建议 1 + 建议 2) ───────────────────────────────
+
+test('ambient 21: stale [ACP-STATE] frames are never offered as compressible (建议 2)', () => {
+  // A frame from an OLD turn is NOT the guarded one (ambientGuardSeqOf returns
+  // null once the turn closes), but it is still a per-turn rebuilt host frame:
+  // compressing it reclaims nothing durable and a summary that embeds it is
+  // hard-rejected. It must be a barrier in the offered range table.
+  const session = buildTextSession(12)
+  const staleFrame = appendFrame(session, 1, 'running old job')
+  padTail(session) // opens turns 2 and 3; turn 1's frame is now stale
+  assert.equal(findOpenTurn(session.snapshotEvents()), 3)
+  assert.equal(
+    ambientGuardSeqOf(session) === staleFrame,
+    false,
+    'the stale frame is not the guarded one — the old guard-only design offered it',
+  )
+
+  const view = wholeSurfaceRangeView(session)
+  const ranges = buildCompressibleSeqRanges(session, view, { preserveRecent: 0 })
+  const covering = ranges.filter((r) => r.start <= staleFrame && staleFrame <= r.end)
+  assert.deepEqual(covering, [], 'no offered range covers the stale host frame')
+})
+
+test('ambient 22: range rows carry source identity so runtime/host frames are not mistaken for user text (建议 1)', () => {
+  // A runtime-context row and a real user turn both have role=user. The range
+  // table must label them differently (runtime-meta vs user) so the model does
+  // not skip genuine cleanup rows as "old user text" — the exact misread seen
+  // in session-3c447ec6 (seq 11/13/15). preserveRecent:0 keeps the head rows
+  // visible to the table.
+  const session = Session.create('source-label')
+  appendTurn(session, 1)
+  appendUser(session, longText('real-user-question', 120))
+  session.append('user/message', createUserMessage({
+    content: [{ type: 'text', text: longText('runtime-snapshot', 120) }],
+    source: { kind: 'runtime-context' },
+  }), { surfaceOp: 'append' })
+  for (let i = 0; i < 8; i += 1) {
+    appendAssistant(session, longText(`answer-${i}`, 120), 1, i + 1)
+  }
+
+  const ranges = buildCompressibleSeqRanges(session, wholeSurfaceRangeView(session), { preserveRecent: 0 })
+  const labels = ranges.map((r) => r.source).filter((s): s is string => typeof s === 'string')
+  assert.ok(labels.some((l) => l.includes('user')), `a genuine user turn is labeled as user: ${labels}`)
+  assert.ok(labels.some((l) => l.includes('runtime-meta')), `the runtime-context row is labeled runtime-meta: ${labels}`)
+
+  // And the default template renders the {source} placeholder by contract.
+  assert.match(DEFAULT_PROMPTS.rangeTable.line, /\{source\}/, 'the default range line carries {source}')
+})
+

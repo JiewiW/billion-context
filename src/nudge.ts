@@ -137,6 +137,16 @@ function compositionSuffixOf(range: SeqCompressibleRange): string {
 }
 
 /**
+ * 建议 1：范围行的来源身份后缀。让模型区分真人发言 / 宿主帧 / 运行时快照 ——
+ * 后者压掉也会在下一轮被重新注入，不该当作"省空间"的目标。取不到就留空。
+ */
+function sourceSuffixOf(range: SeqCompressibleRange): string {
+  const source = range.source
+  if (typeof source !== 'string' || source.length === 0) return ''
+  return ` | src:${source}`
+}
+
+/**
  * Lazy per-seq media price. The FIRST lookup triggers one meter measurement, so
  * the range walk only asks about seqs that really carry an attachment — a
  * media-free session never pays for the measurement (issue #117, issue #110).
@@ -188,6 +198,7 @@ export function rangeTable(
       textPct: 100 - range.toolPct,
       media: mediaSuffixOf(range),
       composition: compositionSuffixOf(range),
+      source: sourceSuffixOf(range),
     }),
   )
   return [

@@ -14,6 +14,10 @@ docs/fix-issue-*-plan.md
 docs/video-script.md
 .npm-cache/
 
+# pnpm-lock.yaml is a local artifact — this repo tracks package-lock.json and
+# CI installs with `npm ci --legacy-peer-deps`; a pnpm lock is never committed.
+pnpm-lock.yaml
+
 # Local-only working artifacts (never push)
 scripts/e2e/out/
 dsh-routing-suite/

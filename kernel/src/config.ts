@@ -5,7 +5,12 @@ export function defaultConfig(
   overrides: Partial<Config> = {},
 ): Config {
   const base: Config = {
-    tiers: { enabled: true, tier2Trigger: 1000, tier3Trigger: 2000 },
+    // Block-count tier triggers: restored from the effectively-OFF 1000/2000
+    // to a reachable 3/6. The count path is additionally gated on the tier's
+    // pending token mass (>= minPressureBenefit) in compress.ts, so a bare
+    // stack of near-empty summaries can no longer force a useless distill —
+    // that was the reason these were raised to 1000/2000 in the first place.
+    tiers: { enabled: true, tier2Trigger: 3, tier3Trigger: 6 },
     nudge: {
       maxContextLimitPct: 0.75,
       minContextLimitPct: 0.45,

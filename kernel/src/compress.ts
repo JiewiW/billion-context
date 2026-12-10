@@ -2681,15 +2681,19 @@ function decideNudge(input: NudgeInput): NudgeDecision {
     activeAbsoluteLine > 0 &&
     tokenCount >= activeAbsoluteLine;
 
-  // Count-triggered tier distillation (#379): block COUNT is not a need
-  // signal — 10:1-condensed summaries can stack 5 blocks of almost nothing
-  // to reclaim, and each distillation rewrites the wire from the fold anchor
-  // onward (prefix-cache loss, billion-context#1249). The count path defaults
-  // OFF (tier2Trigger 1000 / tier3Trigger 2000) and fires on pure count when
-  // explicitly configured — no usage gate: growth/token-mass are the need
-  // signal, percentages are not (#379 deletes the #238 gate).
-  const t2CountReady = t2Count >= config.tiers.tier2Trigger;
-  const t3CountReady = t3Count >= config.tiers.tier3Trigger;
+  // Count-triggered tier distillation (#379): block COUNT alone is not a need
+  // signal — 10:1-condensed summaries can stack several blocks of almost
+  // nothing to reclaim, and each distillation rewrites the wire from the fold
+  // anchor onward (prefix-cache loss, billion-context#1249). That is why the
+  // count path was once raised to an effectively-OFF 1000/2000. We restore a
+  // REACHABLE count trigger (default 3/6) but pair it with the benefit gate:
+  // the tier's pending mass must also clear `minPressureBenefit`. A stack of
+  // near-empty summaries no longer fires (the original reason for 1000/2000),
+  // while a genuinely heavy backlog distills on block count as designed.
+  // No usage-percentage gate: growth/token-mass are the need signal, not
+  // percentages (#379 deletes the #238 gate).
+  const t2CountReady = t2Count >= config.tiers.tier2Trigger && t2Pen >= minPressureBenefit;
+  const t3CountReady = t3Count >= config.tiers.tier3Trigger && t3Pen >= minPressureBenefit;
   if (pressure) {
     // High pressure: pick the tier with the MAX pending so pressure can route
     // to distillation when that reclaims the most tokens. Gated on effective
@@ -2895,11 +2899,14 @@ function decideNudge(input: NudgeInput): NudgeDecision {
   } else {
     const tiersList = [1, 2, 3] as const;
     const eligible = tiersList.filter((t) => config.tiers.enabled || t === 1);
+    // Mirror the arbitration benefit gate (same predicate as t2CountReady/
+    // t3CountReady) so the status line never reports a count-ready tier that
+    // the nudge logic would refuse for failing the minimum benefit.
     const countReady = (t: 1 | 2 | 3) =>
       t === 2
-        ? t2Count >= config.tiers.tier2Trigger
+        ? t2Count >= config.tiers.tier2Trigger && t2Pen >= minPressureBenefit
         : t === 3
-          ? t3Count >= config.tiers.tier3Trigger
+          ? t3Count >= config.tiers.tier3Trigger && t3Pen >= minPressureBenefit
           : false;
     const ready = eligible
       .filter((t) => (tiers[t]?.pending ?? 0) >= tierThresholds[t])
