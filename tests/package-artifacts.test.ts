@@ -21,9 +21,9 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
 	main: string
 	types: string
-	exports: Record<string, { types?: string; import?: string }>
+	exports: Record<string, { types?: string; import?: string } | string>
 	files: string[]
-	dsh: { bundle: { patch: string } }
+	dsh: { bundle: { patch: string }; client?: { platform: string; inject: string[] } }
 	scripts: Record<string, string>
 }
 
@@ -32,7 +32,9 @@ test('the entry points and bundle patch resolve to committed files', () => {
 	// committing the same paths makes a git clone install-equivalent to the
 	// published package. If an entry point gains a path that is neither
 	// committed nor built, one of these asserts names it.
-	const targets = [pkg.main, pkg.types, pkg.exports['.']?.types, pkg.exports['.']?.import, pkg.dsh.bundle.patch].filter(
+	const dot = pkg.exports['.']
+	const dotTargets = typeof dot === 'string' ? [dot] : [dot?.types, dot?.import]
+	const targets = [pkg.main, pkg.types, ...dotTargets, pkg.dsh.bundle.patch].filter(
 		(target): target is string => typeof target === 'string',
 	)
 	assert.ok(targets.length >= 4, 'package.json must declare main/types/exports and dsh.bundle.patch')
@@ -41,6 +43,25 @@ test('the entry points and bundle patch resolve to committed files', () => {
 		assert.ok(existsSync(path), `committed artifact missing: ${target}`)
 		assert.ok(statSync(path).size > 0, `committed artifact is empty: ${target}`)
 	}
+})
+
+test('the web client bundle ships and is declared for the browser', () => {
+	// The settings page's billion-context tab lives in `client.js`, discovered
+	// from `dsh.client` through `exports["./client"]`. A git install builds
+	// nothing, so both the declaration and the committed file are load-bearing:
+	// dropping either makes the tab silently disappear from Settings.
+	const clientTarget = pkg.exports['./client']
+	assert.equal(typeof clientTarget, 'string', 'exports["./client"] must point at the browser bundle')
+	assert.equal(pkg.dsh.client?.platform, 'web', 'dsh.client.platform must be "web"')
+	assert.ok(Array.isArray(pkg.dsh.client?.inject), 'dsh.client.inject must list the client services')
+	const clientPath = String(clientTarget).replace(/^\.\//u, '')
+	assert.ok(pkg.files.includes(clientPath), `files must ship ${clientPath}`)
+	const source = readFileSync(new URL(`../${String(clientTarget)}`, import.meta.url), 'utf8')
+	// The browser module table only accepts this registration shape, and the id
+	// must equal the package name or the host cannot attribute the module.
+	assert.match(source, /__ModuleLoader__\.load\(/u, 'client bundle must register through __ModuleLoader__')
+	assert.match(source, /id: 'billion-context'/u, 'client module id must equal the package name')
+	assert.match(source, /settings\.section/u, 'client bundle must register the settings tab')
 })
 
 test('the committed bundle is the ACP engine (ESM, AcpCompactionEngine exported)', () => {

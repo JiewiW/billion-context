@@ -289,6 +289,68 @@ export type SurfaceEventClass = 'real' | 'metadata' | 'checkpoint' | 'instructio
 /** Plugin names the engine itself authors — safe to fold into real segments. */
 export declare const METADATA_PLUGINS: ReadonlySet<string>;
 /**
+ * Injection-form tags (the `source.form` contract, docs/form-spec.md).
+ *
+ * A plugin that injects user rows declares HOW its frames may be pruned by
+ * setting `source.form` to exactly one of three tags. This is a DECLARATION,
+ * not an inference: the engine never guesses a channel's semantics from its
+ * text, its name, or its cadence. Three tags only — deliberately NOT a
+ * taxonomy of every channel spelling in the wild (`notice`, `snapshot`,
+ * `catalog` …): those existing spellings are the producers' own business and
+ * get adapted separately, on their own release schedule. What the engine
+ * commits to is these three words.
+ *
+ *  - `all`       — every frame may be folded, including the newest one.
+ *  - `latest`    — the newest frame of the family stays; older ones fold.
+ *  - `protected` — never folded, and acts as a segment barrier (the default).
+ *
+ * Anything else — a missing `form`, a typo, a producer's private vocabulary —
+ * is `protected`. Conservative by construction: an unrecognized tag can only
+ * cost tokens, never information.
+ */
+export type FormTag = 'all' | 'latest' | 'protected';
+/**
+ * The widest shape a row's `source` can take as far as form decisions are
+ * concerned. Producers attach different member sets per channel (some carry
+ * `plugin`, some `sections`, some only `kind`), so every helper here accepts
+ * this open shape rather than each call site narrowing it separately.
+ */
+export interface SourceShape {
+    kind?: unknown;
+    plugin?: unknown;
+    form?: unknown;
+}
+/**
+ * Read the declared form tag off a row's source. Returns undefined when the
+ * field is absent or carries a value outside the three-tag contract — callers
+ * must treat undefined exactly like `protected`.
+ */
+export declare function formTagOf(source: SourceShape | undefined): FormTag | undefined;
+/**
+ * Identity of the family a `latest`-tagged row belongs to: the newest row of
+ * THIS key is the one that survives. Plugin name when the producer declared
+ * one, else the direct kind — the same two namespaces `classifySurfaceEvent`
+ * already distinguishes. Deliberately NOT including `form`: a producer that
+ * flips its own tag mid-session has changed its contract, and splitting the
+ * family there would strand an old frame as a phantom "newest".
+ */
+export declare function formFamilyKeyOf(source: SourceShape | undefined): string | undefined;
+/** Install the operator's whitelist. Called by the engine on config/settings changes. */
+export declare function setForcedCompressPlugins(plugins: Iterable<string> | undefined): void;
+/** Current whitelist (for the settings panel and tests). */
+export declare function forcedCompressPluginsOf(): ReadonlySet<string>;
+/**
+ * True when the operator whitelisted this row's producer. Plugin-attributed
+ * rows match by plugin name; direct-kind rows match by kind name (see the
+ * whitelist comment above for why both namespaces exist). Callers must apply
+ * this only where host POLICY kinds are already excluded.
+ *
+ * `kind: 'user'` is never whitelistable: it is the real user speaking, not a
+ * producer channel. Allowing it would let a hand-typed whitelist entry take the
+ * protection window away from every genuine user turn.
+ */
+export declare function operatorForced(source: SourceShape | undefined): boolean;
+/**
  * Resolve the owning plugin name from either durable source shape: the legacy
  * V3 wrapper `{ kind: 'plugin', plugin: '<name>' }` or the V4 producer kind
  * `'plugin:<name>'`. DSH 0.1.7's V3→V4 migration rewrites every unregistered

@@ -561,6 +561,29 @@ export function createCore(ports: Ports = {}): CompressionCore {
       if (entry.end > acceptedMaxIndex) acceptedMaxIndex = entry.end;
     }
 
+    // `minCompressRange` is a T1-only floor — it must never gate distillation
+    // (T2/T3). The reason is arithmetic, not taste: a distill range covers
+    // whole BLOCKS, and a block's summary is far smaller than the T1 floor by
+    // construction (that is what folding did), so a 5000-char minimum could
+    // NEVER be met for T2 no matter how much material the session holds. Gating
+    // it would make distillation permanently unreachable — the opposite of what
+    // a floor is for.
+    //
+    // The contract is implemented by the `boundaryKind === "block"` exemption
+    // below: a range whose edge is a block ref IS a distill request (the host
+    // maps every checkpoint seq to its `bN`, so T2/T3 always arrive with block
+    // boundaries). That mapping is the CALLER's convention, not this kernel's:
+    // a bare kernel caller that sends a message-edged distill range will still
+    // meet the floor — which is why the exemption is structural (block edge)
+    // and not a `tier` flag this function would have to trust. Two consequences
+    // are load-bearing and not obvious:
+    //   1. A pure distill batch sets `hasBlockBoundaryRange` and is exempt.
+    //   2. A MIXED batch (one block range + one plain range) is exempt too — it
+    //      is already partly a distill request, and a per-range verdict would
+    //      reject the whole transaction over a floor the distill half cannot be
+    //      measured by.
+    // Plain T1 batches have no block edge, so the floor applies unchanged.
+    // tests/gate-tier.test.ts pins all three cases.
     if (input.config.compress.minCompressRange > 0 && input.ranges.length > 0) {
       let totalRangeChars = 0;
       let hasBlockBoundaryRange = false;

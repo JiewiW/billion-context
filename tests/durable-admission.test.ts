@@ -219,11 +219,12 @@ function buildEngineLog(): Session {
   const hidden = hideCompressToolPair(session, 'c1')
   assert.ok(hidden, 'hideCompressToolPair must find the adjacent compress pair')
   // Nudge echo — mirrors src/nudge.ts exactly (createUserMessage + producer
-  // kind `plugin:acp-nudge`, issue #163); the host appends this row, so the
-  // test does the appending.
+  // kind `plugin:acp-nudge` + `form: 'all'` declaration, issue #163 /
+  // docs/form-spec.md); the host appends this row, so the test does the
+  // appending.
   session.append('user/message', createUserMessage({
     content: [{ type: 'text', text: '[ACP context nudge] …range table…' }],
-    source: { kind: 'plugin:acp-nudge' },
+    source: { kind: 'plugin:acp-nudge', form: 'all' },
   }), { surfaceOp: 'append' })         // 14
   return session
 }

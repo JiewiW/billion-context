@@ -9826,6 +9826,32 @@ var HOST_INSTRUCTION_KINDS = /* @__PURE__ */ new Set([
   // becoming foldable content (issue #169).
   "compact-basic"
 ]);
+var FORM_TAGS = /* @__PURE__ */ new Set(["all", "latest", "protected"]);
+function formTagOf(source) {
+  const raw = source?.form;
+  if (typeof raw !== "string") return void 0;
+  return FORM_TAGS.has(raw) ? raw : void 0;
+}
+function formFamilyKeyOf(source) {
+  const plugin = sourcePluginOf(source);
+  if (plugin !== void 0) return `plugin:${plugin}`;
+  return typeof source?.kind === "string" ? `kind:${source.kind}` : void 0;
+}
+var forcedCompressPlugins = /* @__PURE__ */ new Set();
+function setForcedCompressPlugins(plugins) {
+  const next = /* @__PURE__ */ new Set();
+  for (const name of plugins ?? []) {
+    if (typeof name === "string" && name.length > 0) next.add(name);
+  }
+  forcedCompressPlugins = next;
+}
+function operatorForced(source) {
+  if (forcedCompressPlugins.size === 0) return false;
+  const plugin = sourcePluginOf(source);
+  if (plugin !== void 0) return forcedCompressPlugins.has(plugin);
+  if (typeof source?.kind !== "string" || source.kind === "user") return false;
+  return forcedCompressPlugins.has(source.kind);
+}
 function sourcePluginOf(source) {
   if (source === void 0 || typeof source !== "object") return void 0;
   const kind = source.kind;
@@ -9917,17 +9943,23 @@ function classifySurfaceEventRaw(event) {
   if (kind === "plugin" || plugin !== void 0) {
     if (plugin !== void 0 && METADATA_PLUGINS.has(plugin)) return "metadata";
     if (plugin !== void 0 && REAL_CONTENT_PLUGINS.has(plugin)) return "real";
+    if (operatorForced(source)) return "real";
+    if (formTagOf(source) === "all" || formTagOf(source) === "latest") return "real";
     return "instruction";
   }
   if (typeof kind !== "string") return isSkillCatalogRow(event) ? "instruction" : "real";
   if (HOST_INSTRUCTION_KINDS.has(kind)) return "instruction";
   if (REAL_CONTENT_KINDS.has(kind) || AUDITED_RELAY_KINDS.has(kind)) return "real";
+  if (operatorForced(source)) return "real";
+  if (formTagOf(source) === "all" || formTagOf(source) === "latest") return "real";
   return "instruction";
 }
 function isRealUserTurn(event) {
   if (event.type !== "user/message") return false;
   if (classifySurfaceEvent(event) !== "real") return false;
   const source = event.data.source;
+  if (formTagOf(source) !== void 0) return false;
+  if (operatorForced(source)) return false;
   const plugin = sourcePluginOf(source);
   if (plugin !== void 0 && REAL_CONTENT_PLUGINS.has(plugin)) return false;
   const kind = source?.kind;
@@ -10751,15 +10783,31 @@ function newestSkillCatalogSeqOf(session) {
   }
   return null;
 }
+function newestFormLatestSeqsOf(session) {
+  const newest = /* @__PURE__ */ new Map();
+  const events = sessionEventsOf(session);
+  for (let seq = 0; seq < events.length; seq += 1) {
+    const event = events[seq];
+    if (event === void 0 || event.type !== "user/message") continue;
+    const source = event.data.source;
+    if (formTagOf(source) !== "latest") continue;
+    const family = formFamilyKeyOf(source);
+    if (family === void 0) continue;
+    newest.set(family, seq);
+  }
+  return new Set(newest.values());
+}
 function guardedSurfaceSeqsOf(session) {
   const guarded = /* @__PURE__ */ new Set();
   const newestInstructions = newestInstructionSeqsOf(session);
   const newestCatalog = newestSkillCatalogSeqOf(session);
+  const newestFormLatest = newestFormLatestSeqsOf(session);
   for (const seq of session.surface.nodes) {
     const event = eventAtOf(session, seq);
     if (event === void 0) continue;
     if (isAgentInstructionsRow(event) && newestInstructions.has(seq)) guarded.add(seq);
     else if (newestCatalog !== null && seq === newestCatalog) guarded.add(seq);
+    else if (newestFormLatest.has(seq)) guarded.add(seq);
   }
   for (let index = session.surface.nodes.length - 1; index >= 0; index -= 1) {
     const seq = session.surface.nodes[index];
@@ -10811,6 +10859,10 @@ function protectedSurfaceSeqs(session, preserve) {
     }
   }
   for (const seq of newestInstructionSeqsOf(session)) protectedSeqs.add(seq);
+  const visibleSeqs = new Set(nodes);
+  for (const seq of newestFormLatestSeqsOf(session)) {
+    if (visibleSeqs.has(seq)) protectedSeqs.add(seq);
+  }
   const newestCatalog = newestSkillCatalogSeqOf(session);
   if (newestCatalog !== null) protectedSeqs.add(newestCatalog);
   const ambient = ambientGuardSeqOf(session);
@@ -11461,7 +11513,14 @@ function buildNudge(agent, env, lastNudgeTurn, emergencyNudges, onEmergencyCapHi
     // producer-owned source kind"). `plugin:<name>` is exactly what the host's
     // own V3→V4 migration emits for unregistered plugins, and DSH 0.1.5
     // sessions accept it too (probe-verified), so no version gate is needed.
-    source: { kind: "plugin:acp-nudge" }
+    //
+    // `form: 'all'` (docs/form-spec.md): a nudge is a one-shot prompt derived
+    // from content that is already visible (the range table and the pressure
+    // numbers are recomputed on the next nudge), so every copy is disposable —
+    // including the newest. Without the tag an unknown-channel reader has to
+    // treat this channel as a permanent barrier; `metadata` covers our own
+    // classifier, but the declaration is the contract every producer owes.
+    source: { kind: "plugin:acp-nudge", form: "all" }
   });
   return { message, emergency };
 }
@@ -12421,13 +12480,15 @@ var SETTINGS_KEYS = [
   "nudgeMinContextLimitPct",
   "nudgeMaxContextLimitPct",
   "nudgeEmergencyThresholdPct",
-  "autoNudge"
+  "autoNudge",
+  "forceCompressPlugins"
 ];
 var SETTING_DEFAULTS = {
   autoModelContextLimit: true,
   nudgeMaxContextLimitPct: 0.7,
   nudgeEmergencyThresholdPct: 0.85,
-  autoNudge: true
+  autoNudge: true,
+  forceCompressPlugins: []
 };
 function filterSettingsEntry(entry) {
   return {
@@ -12436,7 +12497,8 @@ function filterSettingsEntry(entry) {
     ...entry.nudgeMinContextLimitPct !== void 0 ? { nudgeMinContextLimitPct: entry.nudgeMinContextLimitPct } : {},
     ...entry.nudgeMaxContextLimitPct !== void 0 ? { nudgeMaxContextLimitPct: entry.nudgeMaxContextLimitPct } : {},
     ...entry.nudgeEmergencyThresholdPct !== void 0 ? { nudgeEmergencyThresholdPct: entry.nudgeEmergencyThresholdPct } : {},
-    ...entry.autoNudge !== void 0 ? { autoNudge: entry.autoNudge } : {}
+    ...entry.autoNudge !== void 0 ? { autoNudge: entry.autoNudge } : {},
+    ...entry.forceCompressPlugins !== void 0 ? { forceCompressPlugins: entry.forceCompressPlugins } : {}
   };
 }
 var VOLATILE_WRITE = /* @__PURE__ */ Symbol.for("cosmokit.volatile.write");
@@ -12462,7 +12524,8 @@ function resolveAcpSettings(input) {
     nudgeMinContextLimitPct: input.nudgeMinContextLimitPct,
     nudgeMaxContextLimitPct: input.nudgeMaxContextLimitPct ?? SETTING_DEFAULTS.nudgeMaxContextLimitPct,
     nudgeEmergencyThresholdPct: input.nudgeEmergencyThresholdPct ?? SETTING_DEFAULTS.nudgeEmergencyThresholdPct,
-    autoNudge: input.autoNudge ?? SETTING_DEFAULTS.autoNudge
+    autoNudge: input.autoNudge ?? SETTING_DEFAULTS.autoNudge,
+    forceCompressPlugins: input.forceCompressPlugins ?? SETTING_DEFAULTS.forceCompressPlugins
   };
 }
 var AcpSettingsSchema = z.object({
@@ -12471,7 +12534,8 @@ var AcpSettingsSchema = z.object({
   nudgeMinContextLimitPct: z.number().min(0).max(1),
   nudgeMaxContextLimitPct: z.number().min(0).max(1).default(SETTING_DEFAULTS.nudgeMaxContextLimitPct),
   nudgeEmergencyThresholdPct: z.number().min(0).max(1).default(SETTING_DEFAULTS.nudgeEmergencyThresholdPct),
-  autoNudge: z.boolean().default(SETTING_DEFAULTS.autoNudge)
+  autoNudge: z.boolean().default(SETTING_DEFAULTS.autoNudge),
+  forceCompressPlugins: z.array(z.string()).default([...SETTING_DEFAULTS.forceCompressPlugins])
 });
 function markVolatile(schema) {
   const capable = schema;
@@ -12483,7 +12547,8 @@ var AcpPluginConfigSchema = z.object({
   nudgeMinContextLimitPct: markVolatile(z.number().min(0).max(1)),
   nudgeMaxContextLimitPct: markVolatile(z.number().min(0).max(1)),
   nudgeEmergencyThresholdPct: markVolatile(z.number().min(0).max(1)),
-  autoNudge: markVolatile(z.boolean())
+  autoNudge: markVolatile(z.boolean()),
+  forceCompressPlugins: markVolatile(z.array(z.string()))
 });
 function describeSettingsChange(prev, next) {
   const warnings = [];
@@ -13081,6 +13146,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
   constructor(ctx, config = {}) {
     super(ctx);
     this.config = resolveAcpConfig({ ...config, ...liveSettingsFromRefs(filterSettingsEntry(config)) });
+    setForcedCompressPlugins(this.config.forceCompressPlugins);
     this.prompts = resolvePrompts2(config.prompts);
     const ports = this.config.countTokens !== void 0 ? { countTokens: this.config.countTokens } : {};
     this.kernel = createCore(ports);
@@ -13291,7 +13357,12 @@ var AcpCompactionEngine = class extends CompactionEngine {
         ...decision,
         messages: [...decision.messages, createUserMessage3({
           content: [{ type: "text", text: FORCE_COMPRESS_INSTRUCTION }],
-          source: { kind: "plugin:billion-context", form: "force-compress" }
+          // `form: 'all'` (docs/form-spec.md): this row is re-appended on every
+          // enforced step while the pin holds, so every individual copy is
+          // disposable — the next step rebuilds it. Declaring `all` keeps our
+          // own producer inside the three-tag contract instead of inventing a
+          // private vocabulary the classifier would have to treat as protected.
+          source: { kind: "plugin:billion-context", form: "all" }
         })]
       };
     });
@@ -13481,6 +13552,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
     }
     if (effect.clearWindowCache) this.windowCache.clear();
     if (effect.clearNudgeDedup) this.lastNudgeTurn.clear();
+    setForcedCompressPlugins(next.forceCompressPlugins);
   }
   /**
    * The adapter's per-request output cap for a route, from one

@@ -2,7 +2,7 @@
 
 > **✅ Maintained** — this is the project repository: [JiewiW/billion-context](https://github.com/JiewiW/billion-context). Bug fixes, features and releases land here. The codebase began as a fork of `ranxianglei/billion-context` in its early days; after extensive DSH-specific work the two have diverged and this is maintained as a standalone plugin.
 
-> **⚠️ Beta notice** — this project (v0.5.2) and the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) are both in **public beta**: do not use in engineering / production environments.
+> **⚠️ Beta notice** — this project (v0.8.0) and the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) are both in **public beta**: do not use in engineering / production environments.
 
 **Model-driven context management (Active Context Pruning / ACP) for the DeepSeek Harness.** The model decides *when* and *what* to compress — not a hard limit. Its design derives from [billion-context-pi](https://github.com/ranxianglei/billion-context-pi) (by [ranxianglei](https://github.com/ranxianglei), MIT), and it depends on the compression core [acp-kernel](https://github.com/ranxianglei/acp-kernel), used verbatim as a pinned dependency.
 
@@ -21,6 +21,6 @@
 ## 🔗 Quick links
 
 - **Repository**: [github.com/JiewiW/billion-context](https://github.com/JiewiW/billion-context)
-- **npm**: [billion-context@0.2.25](https://www.npmjs.com/package/billion-context)
+- **npm**: [billion-context@0.8.0](https://www.npmjs.com/package/billion-context)
 - **Releases**: [GitHub Releases](https://github.com/JiewiW/billion-context/releases)（全量历史、变更记录与致谢）
 - **Upstream**: [billion-context-pi](https://github.com/ranxianglei/billion-context-pi) · [acp-kernel](https://github.com/ranxianglei/acp-kernel) · [opencode-acp](https://github.com/ranxianglei/opencode-acp) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)

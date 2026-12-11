@@ -1,6 +1,6 @@
 {
   "name": "billion-context",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "Active Context Pruning (ACP) for the DeepSeek Harness — model-driven context management as a CompactionEngine backend.",
   "keywords": [
     "deepseek",
@@ -21,10 +21,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    }
+    },
+    "./client": "./client.js",
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
+    "client.js",
+    "scripts/analyze-compressibility.mjs",
     "cordis.patch.yml",
     "README.md",
     "README.en.md",
@@ -34,6 +38,14 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/cordis",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-locale"
+      ]
     }
   },
   "license": "MIT",
@@ -52,7 +64,8 @@
     "typecheck": "tsc --noEmit",
     "build": "npm run build:kernel && tsup && tsc --emitDeclarationOnly",
     "test": "node --import tsx --test tests/*.test.ts tests/kernel-upstream/*.test.ts",
-    "build:kernel": "npm --prefix kernel run build"
+    "build:kernel": "npm --prefix kernel run build",
+    "analyze:compressibility": "node scripts/analyze-compressibility.mjs"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",

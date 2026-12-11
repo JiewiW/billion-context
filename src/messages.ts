@@ -727,6 +727,129 @@ const HOST_INSTRUCTION_KINDS: ReadonlySet<string> = new Set([
 ])
 
 /**
+ * Injection-form tags (the `source.form` contract, docs/form-spec.md).
+ *
+ * A plugin that injects user rows declares HOW its frames may be pruned by
+ * setting `source.form` to exactly one of three tags. This is a DECLARATION,
+ * not an inference: the engine never guesses a channel's semantics from its
+ * text, its name, or its cadence. Three tags only — deliberately NOT a
+ * taxonomy of every channel spelling in the wild (`notice`, `snapshot`,
+ * `catalog` …): those existing spellings are the producers' own business and
+ * get adapted separately, on their own release schedule. What the engine
+ * commits to is these three words.
+ *
+ *  - `all`       — every frame may be folded, including the newest one.
+ *  - `latest`    — the newest frame of the family stays; older ones fold.
+ *  - `protected` — never folded, and acts as a segment barrier (the default).
+ *
+ * Anything else — a missing `form`, a typo, a producer's private vocabulary —
+ * is `protected`. Conservative by construction: an unrecognized tag can only
+ * cost tokens, never information.
+ */
+export type FormTag = 'all' | 'latest' | 'protected'
+
+/**
+ * The widest shape a row's `source` can take as far as form decisions are
+ * concerned. Producers attach different member sets per channel (some carry
+ * `plugin`, some `sections`, some only `kind`), so every helper here accepts
+ * this open shape rather than each call site narrowing it separately.
+ */
+export interface SourceShape {
+  kind?: unknown
+  plugin?: unknown
+  form?: unknown
+}
+
+/** The only legal `source.form` values. Case-sensitive, exact match. */
+const FORM_TAGS: ReadonlySet<string> = new Set<FormTag>(['all', 'latest', 'protected'])
+
+/**
+ * Read the declared form tag off a row's source. Returns undefined when the
+ * field is absent or carries a value outside the three-tag contract — callers
+ * must treat undefined exactly like `protected`.
+ */
+export function formTagOf(source: SourceShape | undefined): FormTag | undefined {
+  const raw = source?.form
+  if (typeof raw !== 'string') return undefined
+  return FORM_TAGS.has(raw) ? (raw as FormTag) : undefined
+}
+
+/**
+ * Identity of the family a `latest`-tagged row belongs to: the newest row of
+ * THIS key is the one that survives. Plugin name when the producer declared
+ * one, else the direct kind — the same two namespaces `classifySurfaceEvent`
+ * already distinguishes. Deliberately NOT including `form`: a producer that
+ * flips its own tag mid-session has changed its contract, and splitting the
+ * family there would strand an old frame as a phantom "newest".
+ */
+export function formFamilyKeyOf(source: SourceShape | undefined): string | undefined {
+  const plugin = sourcePluginOf(source)
+  if (plugin !== undefined) return `plugin:${plugin}`
+  return typeof source?.kind === 'string' ? `kind:${source.kind}` : undefined
+}
+
+/**
+ * Operator-declared forced-compress plugins (the settings-panel whitelist).
+ *
+ * This is the user's override of the `source.form` contract, and it exists
+ * because a producer cannot be trusted to declare honestly — a plugin that
+ * never adopts the spec would otherwise keep its frames uncompressible forever.
+ * Checking a plugin here states: "I accept that its frames are rebuilt or
+ * worthless; compress them anyway."
+ *
+ * Scope is deliberately the PLUGIN, not the kind: the operator reasons about
+ * "this plugin's noise", not about `plugin:foo` vs `foo`. A DIRECT-kind channel
+ * (no plugin attribution — e.g. `runtime-context`) can be whitelisted by the
+ * kind name instead, because the DSH V3→V4 migration renames plugin channels
+ * into direct kinds and the operator must still be able to silence them; host
+ * POLICY kinds (AGENTS.md, skill catalogs, host compaction rows) stay barred
+ * unconditionally — the whitelist never reaches them.
+ *
+ * Module-level (not threaded through every caller) because
+ * `classifySurfaceEvent` is called from the protected-tail scan, the range
+ * scanner and the trace collector — all pure read paths with no config handle.
+ * The engine writes it at construction and on every settings application (the
+ * per-step resync included); the empty set is the correct default
+ * (declare-nothing = protect-everything). LIMITATION: the set is process-wide,
+ * so when two engines (host plane + an agent-preset realm) run with different
+ * `forceCompressPlugins` values, the last writer wins — deployments that split
+ * them across realms must keep that key identical in both.
+ */
+let forcedCompressPlugins: ReadonlySet<string> = new Set()
+
+/** Install the operator's whitelist. Called by the engine on config/settings changes. */
+export function setForcedCompressPlugins(plugins: Iterable<string> | undefined): void {
+  const next = new Set<string>()
+  for (const name of plugins ?? []) {
+    if (typeof name === 'string' && name.length > 0) next.add(name)
+  }
+  forcedCompressPlugins = next
+}
+
+/** Current whitelist (for the settings panel and tests). */
+export function forcedCompressPluginsOf(): ReadonlySet<string> {
+  return forcedCompressPlugins
+}
+
+/**
+ * True when the operator whitelisted this row's producer. Plugin-attributed
+ * rows match by plugin name; direct-kind rows match by kind name (see the
+ * whitelist comment above for why both namespaces exist). Callers must apply
+ * this only where host POLICY kinds are already excluded.
+ *
+ * `kind: 'user'` is never whitelistable: it is the real user speaking, not a
+ * producer channel. Allowing it would let a hand-typed whitelist entry take the
+ * protection window away from every genuine user turn.
+ */
+export function operatorForced(source: SourceShape | undefined): boolean {
+  if (forcedCompressPlugins.size === 0) return false
+  const plugin = sourcePluginOf(source)
+  if (plugin !== undefined) return forcedCompressPlugins.has(plugin)
+  if (typeof source?.kind !== 'string' || source.kind === 'user') return false
+  return forcedCompressPlugins.has(source.kind)
+}
+
+/**
  * Resolve the owning plugin name from either durable source shape: the legacy
  * V3 wrapper `{ kind: 'plugin', plugin: '<name>' }` or the V4 producer kind
  * `'plugin:<name>'`. DSH 0.1.7's V3→V4 migration rewrites every unregistered
@@ -952,6 +1075,19 @@ function classifySurfaceEventRaw(event: SessionEvent): SurfaceEventClass {
   if (kind === 'plugin' || plugin !== undefined) {
     if (plugin !== undefined && METADATA_PLUGINS.has(plugin)) return 'metadata'
     if (plugin !== undefined && REAL_CONTENT_PLUGINS.has(plugin)) return 'real'
+    // Operator override FIRST: the whitelist is the user's explicit statement
+    // that this plugin's frames may be destroyed, and it outranks whatever the
+    // producer declared. Without this precedence a plugin that never adopts the
+    // spec could keep its frames protected forever by simply staying silent.
+    if (operatorForced(source)) return 'real'
+    // Declared prune contract (docs/form-spec.md). This is the ONLY door by
+    // which a plugin the engine has never audited becomes foldable content: a
+    // producer that sets `source.form` to `all`/`latest` has stated that losing
+    // these frames costs nothing it cannot rebuild, and the engine takes that
+    // declaration at face value instead of maintaining a name allowlist that
+    // can never catch up with the world. `protected` and every unrecognized
+    // value fall through to the conservative barrier below.
+    if (formTagOf(source) === 'all' || formTagOf(source) === 'latest') return 'real'
     // Unknown plugin names are policy rows until proven otherwise: a future
     // presence-driven injection must never silently become compressible.
     return 'instruction'
@@ -966,6 +1102,17 @@ function classifySurfaceEventRaw(event: SessionEvent): SurfaceEventClass {
   if (typeof kind !== 'string') return isSkillCatalogRow(event) ? 'instruction' : 'real'
   if (HOST_INSTRUCTION_KINDS.has(kind)) return 'instruction'
   if (REAL_CONTENT_KINDS.has(kind) || AUDITED_RELAY_KINDS.has(kind)) return 'real'
+  // Operator whitelist, direct-kind namespace: the V4 rename moved several
+  // plugin channels here, and the operator must be able to silence one without
+  // a plugin name to type. Placed AFTER the host-policy table on purpose — a
+  // checked name can never un-bar AGENTS.md / skill catalogs / host compaction
+  // rows (the re-injection loop those guards close would come straight back).
+  if (operatorForced(source)) return 'real'
+  // Same declaration door for direct-kind producers. Host policy kinds above
+  // stay barred unconditionally: a `form` tag on an AGENTS.md or skill-catalog
+  // row is not a plugin's statement about its own channel, and honouring it
+  // would reopen the re-injection loop those guards exist to close.
+  if (formTagOf(source) === 'all' || formTagOf(source) === 'latest') return 'real'
   // Unaudited direct kind: a future host channel must never silently become
   // compressible content or win user-turn protection (rule 16) — same default
   // as unknown plugin names above.
@@ -985,7 +1132,19 @@ function classifySurfaceEventRaw(event: SessionEvent): SurfaceEventClass {
 export function isRealUserTurn(event: SessionEvent): boolean {
   if (event.type !== 'user/message') return false
   if (classifySurfaceEvent(event) !== 'real') return false
-  const source = (event.data as { source?: { kind?: string; plugin?: string } }).source
+  const source = (event.data as { source?: { kind?: string; plugin?: string; form?: unknown } }).source
+  // A row that DECLARES a form tag is a producer's injection by definition —
+  // never the user speaking. Without this the `all` tag would be a dead letter:
+  // the newest injected frame is usually the last user/message on the surface,
+  // so it would win the protected-tail window and stay uncompressible forever,
+  // which is exactly what `all` promises NOT to happen. Declaring a form is the
+  // producer saying "this is machine output, prune it freely".
+  if (formTagOf(source) !== undefined) return false
+  // Same reasoning for the operator whitelist: a forced-compress producer's
+  // newest frame must not win the protection window, or the whitelist would be
+  // unable to deliver the one frame it was checked for. Covers both namespaces
+  // (plugin name and direct kind), matching the classifier's override.
+  if (operatorForced(source)) return false
   // Host content rows that are NOT the user speaking (dynamic-context snapshot,
   // approval notice, deferred tool context): foldable, but they must never win
   // the protection window — that is exactly the bug class issue #71 fixes.

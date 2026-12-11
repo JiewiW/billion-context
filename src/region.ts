@@ -33,6 +33,8 @@ import {
   isCheckpointNode,
   isRealUserTurn,
   isSkillCatalogRow,
+  formTagOf,
+  formFamilyKeyOf,
   provenanceOfEvent,
   toolCallIdOfResultEvent,
   toolCallsOf,
@@ -1179,6 +1181,38 @@ export function newestSkillCatalogSeqOf(session: Session): number | null {
 }
 
 /**
+ * The newest row of every `form: 'latest'` family (docs/form-spec.md).
+ *
+ * A producer that tags its frames `latest` is saying: each new frame is the
+ * complete current state, so every older one is superseded. The engine honours
+ * that by keeping exactly ONE representative per family compressible-guarded —
+ * the newest — and letting the rest fold like ordinary content.
+ *
+ * Contrast with `form: 'all'`, which guards nothing here: those frames fold
+ * oldest-first down to the newest one too.
+ *
+ * Family identity is `formFamilyKeyOf(source)` (plugin name, else direct kind).
+ * Scanning the LOG rather than the surface keeps this consistent with
+ * `newestInstructionSeqsOf`: a family whose newest frame was itself compressed
+ * away leaves no guard behind, and the next frame re-establishes it — which is
+ * exactly the "old snapshots need no protection" contract.
+ */
+export function newestFormLatestSeqsOf(session: Session): Set<number> {
+  const newest = new Map<string, number>()
+  const events = sessionEventsOf(session)
+  for (let seq = 0; seq < events.length; seq += 1) {
+    const event = events[seq]
+    if (event === undefined || event.type !== 'user/message') continue
+    const source = (event.data as { source?: { form?: unknown } }).source
+    if (formTagOf(source) !== 'latest') continue
+    const family = formFamilyKeyOf(source)
+    if (family === undefined) continue
+    newest.set(family, seq)
+  }
+  return new Set(newest.values())
+}
+
+/**
  * Surface seqs NO caller may compress: the CURRENT (newest) injected
  * agent-instructions row of every scope (restricted to rows still visible on
  * the surface — one definition of "current" — `newestInstructionSeqsOf`) PLUS
@@ -1207,11 +1241,16 @@ export function guardedSurfaceSeqsOf(session: Session): Set<number> {
   const guarded = new Set<number>()
   const newestInstructions = newestInstructionSeqsOf(session)
   const newestCatalog = newestSkillCatalogSeqOf(session)
+  // Declared `latest` families — MUST mirror `protectedSurfaceSeqs`, which
+  // offers the range table. If the two disagree the engine reaches its worst
+  // state: the model is shown a range, submits it, and is refused.
+  const newestFormLatest = newestFormLatestSeqsOf(session)
   for (const seq of session.surface.nodes) {
     const event = eventAtOf(session, seq)
     if (event === undefined) continue
     if (isAgentInstructionsRow(event) && newestInstructions.has(seq)) guarded.add(seq)
     else if (newestCatalog !== null && seq === newestCatalog) guarded.add(seq)
+    else if (newestFormLatest.has(seq)) guarded.add(seq)
   }
   for (let index = session.surface.nodes.length - 1; index >= 0; index -= 1) {
     const seq = session.surface.nodes[index]!
@@ -1345,6 +1384,16 @@ function protectedSurfaceSeqs(session: Session, preserve: number): Set<number> {
     }
   }
   for (const seq of newestInstructionSeqsOf(session)) protectedSeqs.add(seq)
+  // Declared `latest` families: keep the newest frame of each, fold the rest
+  // (docs/form-spec.md). This is the whole difference between the `all` and
+  // `latest` tags — without this guard they would behave identically.
+  // Membership is tested against the visible surface: a family's newest frame
+  // may already have been compressed away, in which case guarding its seq would
+  // protect nothing and could pin a hole in the geometry.
+  const visibleSeqs = new Set<number>(nodes as readonly number[])
+  for (const seq of newestFormLatestSeqsOf(session)) {
+    if (visibleSeqs.has(seq)) protectedSeqs.add(seq)
+  }
   // Belt-and-braces alongside the classifier barrier: a catalog row must stay
   // out of every offered range even if its shape recognition regresses.
   const newestCatalog = newestSkillCatalogSeqOf(session)

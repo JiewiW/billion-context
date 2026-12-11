@@ -377,7 +377,14 @@ export function buildNudge(
     // producer-owned source kind"). `plugin:<name>` is exactly what the host's
     // own V3→V4 migration emits for unregistered plugins, and DSH 0.1.5
     // sessions accept it too (probe-verified), so no version gate is needed.
-    source: { kind: 'plugin:acp-nudge' },
+    //
+    // `form: 'all'` (docs/form-spec.md): a nudge is a one-shot prompt derived
+    // from content that is already visible (the range table and the pressure
+    // numbers are recomputed on the next nudge), so every copy is disposable —
+    // including the newest. Without the tag an unknown-channel reader has to
+    // treat this channel as a permanent barrier; `metadata` covers our own
+    // classifier, but the declaration is the contract every producer owes.
+    source: { kind: 'plugin:acp-nudge', form: 'all' },
   })
   return { message, emergency }
 }

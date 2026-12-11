@@ -158,7 +158,8 @@ async function preStep(root: Context, agent: Agent): Promise<StepDecision> {
 /** The stable strong instruction message(s) appended while pinned. */
 function forceInstructions(decision: StepDecision): string[] {
   return (decision.messages ?? [])
-    .filter((m) => m.source?.form === 'force-compress')
+    // `form: 'all'` is this row's declared prune contract (docs/form-spec.md).
+    .filter((m) => m.source?.form === 'all' && m.source?.kind === 'plugin:billion-context')
     .flatMap((m) => (m.content ?? []).filter((b) => b.type === 'text').map((b) => b.text ?? ''))
 }
 
@@ -398,6 +399,44 @@ test('FC-8: escalation state is per-session — a sibling agent gets no instruct
   } finally {
     await a.dispose()
     await b.dispose()
+    await fiber.dispose()
+    await host.dispose()
+  }
+})
+
+test('FC-9: the engine\'s own injected rows declare a legal form tag (docs/form-spec.md)', async () => {
+  // Producers owe the contract they ask of everyone else: every user row this
+  // plugin injects must carry a `form` in the three-tag vocabulary, or a reader
+  // that only understands the contract has to treat our channels as permanent
+  // barriers. The nudge is `all` (recomputed every time it fires), the
+  // force-compress instruction is `all` (re-appended on each enforced step).
+  const host = await mountTools()
+  const { fiber } = await mountEngine(host.root, { forceCompress: 'tools-only' })
+  const scoped = await agentWithPressure(host, sessionFromExcerpt('fc-form-tags'), 900)
+  try {
+    const nudgeStep = await preStep(host.root, scoped.agent)
+    // The force instruction only appears on the STEP AFTER the nudge (the
+    // listener order is load-bearing), so both rows are checked at their source.
+    const forcedStep = await preStep(host.root, scoped.agent)
+    const ours = [...(nudgeStep.messages ?? []), ...(forcedStep.messages ?? [])].filter(
+      (m) => String(m.source?.kind ?? '').startsWith('plugin:billion-context')
+        || String(m.source?.kind ?? '') === 'plugin:acp-nudge',
+    )
+    assert.ok(ours.length >= 2, 'the nudge and the force instruction must both be injected')
+    for (const row of ours) {
+      assert.ok(
+        row.source?.form === 'all' || row.source?.form === 'latest' || row.source?.form === 'protected',
+        `injected row ${String(row.source?.kind)} declares form "${String(row.source?.form)}", which is outside the contract`,
+      )
+    }
+    const nudgeRow = ours.find((m) => m.source?.kind === 'plugin:acp-nudge')
+    assert.equal(nudgeRow?.source?.form, 'all', 'acp-nudge frames are one-shot: every copy is disposable')
+    const forceRow = ours.find((m) => m.source?.kind === 'plugin:billion-context')
+    assert.equal(forceRow?.source?.form, 'all', 'the force instruction is re-appended each step: every copy is disposable')
+    const forceText = (forceRow?.content ?? []).filter((b) => b.type === 'text').map((b) => b.text ?? '').join('')
+    assert.match(forceText, /COMPRESSION STILL REQUIRED/u, 'the force row must be the stable strong instruction')
+  } finally {
+    await scoped.dispose()
     await fiber.dispose()
     await host.dispose()
   }

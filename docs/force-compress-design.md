@@ -28,7 +28,7 @@
 | 事件 | 动作 |
 |---|---|
 | `agent/pre-step` 里 nudge listener 的 after-next 阶段（`buildNudge` 返回非 null） | 把 `sessionId → 当前 turn` 写入 `forceCompressSessions`（进入 pin）；本步**不**发强指令 |
-| `agent/pre-step`（force listener，nudge 之后、ambient 之前） | 若该 session 已 pin 且 open turn 与 pin 一致，向 `decision.messages` 追加一条**恒定**强指令 user message（`source: {kind:'plugin:billion-context', form:'force-compress'}`）——每条后续 step 各一条 |
+| `agent/pre-step`（force listener，nudge 之后、ambient 之前） | 若该 session 已 pin 且 open turn 与 pin 一致，向 `decision.messages` 追加一条**恒定**强指令 user message（`source: {kind:'plugin:billion-context', form:'all'}`）——每条后续 step 各一条 |
 | `session/event` 收到 `compaction/summary` | 删除 pin（压缩成功，解除强指令） |
 | `agent/pre-step`（新 turn 第一步） | 若该 session 的 pin 来自**不同 turn**（`findOpenTurn` 比对），清除 pin（见 §4） |
 

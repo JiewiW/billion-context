@@ -326,6 +326,24 @@ export declare function newestInstructionSeqsOf(session: Session): Set<number>;
  */
 export declare function newestSkillCatalogSeqOf(session: Session): number | null;
 /**
+ * The newest row of every `form: 'latest'` family (docs/form-spec.md).
+ *
+ * A producer that tags its frames `latest` is saying: each new frame is the
+ * complete current state, so every older one is superseded. The engine honours
+ * that by keeping exactly ONE representative per family compressible-guarded —
+ * the newest — and letting the rest fold like ordinary content.
+ *
+ * Contrast with `form: 'all'`, which guards nothing here: those frames fold
+ * oldest-first down to the newest one too.
+ *
+ * Family identity is `formFamilyKeyOf(source)` (plugin name, else direct kind).
+ * Scanning the LOG rather than the surface keeps this consistent with
+ * `newestInstructionSeqsOf`: a family whose newest frame was itself compressed
+ * away leaves no guard behind, and the next frame re-establishes it — which is
+ * exactly the "old snapshots need no protection" contract.
+ */
+export declare function newestFormLatestSeqsOf(session: Session): Set<number>;
+/**
  * Surface seqs NO caller may compress: the CURRENT (newest) injected
  * agent-instructions row of every scope (restricted to rows still visible on
  * the surface — one definition of "current" — `newestInstructionSeqsOf`) PLUS

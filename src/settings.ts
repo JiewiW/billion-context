@@ -44,6 +44,7 @@ export const SETTINGS_KEYS = [
   'nudgeMaxContextLimitPct',
   'nudgeEmergencyThresholdPct',
   'autoNudge',
+  'forceCompressPlugins',
 ] as const
 
 export type SettingsKey = (typeof SETTINGS_KEYS)[number]
@@ -58,6 +59,8 @@ export interface AcpSettings {
   readonly nudgeMaxContextLimitPct: number
   readonly nudgeEmergencyThresholdPct: number
   readonly autoNudge: boolean
+  /** Operator whitelist: plugins whose injected frames are FORCED compressible, overriding `source.form` (docs/form-spec.md). Empty = declare-nothing, protect-everything. */
+  readonly forceCompressPlugins: readonly string[]
 }
 
 /** Input shape (everything optional — omitted keys fall back to defaults). */
@@ -73,6 +76,7 @@ export const SETTING_DEFAULTS = {
   nudgeMaxContextLimitPct: 0.7,
   nudgeEmergencyThresholdPct: 0.85,
   autoNudge: true,
+  forceCompressPlugins: [] as readonly string[],
 } as const
 
 /**
@@ -87,6 +91,7 @@ export interface AcpSettingsCompositionEntry {
   readonly nudgeMaxContextLimitPct?: number
   readonly nudgeEmergencyThresholdPct?: number
   readonly autoNudge?: boolean
+  readonly forceCompressPlugins?: readonly string[]
 }
 
 /**
@@ -105,6 +110,9 @@ export function filterSettingsEntry(entry: AcpSettingsCompositionEntry): AcpSett
     ...(entry.nudgeMaxContextLimitPct !== undefined ? { nudgeMaxContextLimitPct: entry.nudgeMaxContextLimitPct } : {}),
     ...(entry.nudgeEmergencyThresholdPct !== undefined ? { nudgeEmergencyThresholdPct: entry.nudgeEmergencyThresholdPct } : {}),
     ...(entry.autoNudge !== undefined ? { autoNudge: entry.autoNudge } : {}),
+    ...(entry.forceCompressPlugins !== undefined
+      ? { forceCompressPlugins: entry.forceCompressPlugins }
+      : {}),
   }
 }
 
@@ -152,6 +160,7 @@ export function resolveAcpSettings(input: AcpSettingsInput): AcpSettings {
     nudgeMaxContextLimitPct: input.nudgeMaxContextLimitPct ?? SETTING_DEFAULTS.nudgeMaxContextLimitPct,
     nudgeEmergencyThresholdPct: input.nudgeEmergencyThresholdPct ?? SETTING_DEFAULTS.nudgeEmergencyThresholdPct,
     autoNudge: input.autoNudge ?? SETTING_DEFAULTS.autoNudge,
+    forceCompressPlugins: input.forceCompressPlugins ?? SETTING_DEFAULTS.forceCompressPlugins,
   }
 }
 
@@ -168,6 +177,7 @@ export const AcpSettingsSchema = z.object({
   nudgeMaxContextLimitPct: z.number().min(0).max(1).default(SETTING_DEFAULTS.nudgeMaxContextLimitPct),
   nudgeEmergencyThresholdPct: z.number().min(0).max(1).default(SETTING_DEFAULTS.nudgeEmergencyThresholdPct),
   autoNudge: z.boolean().default(SETTING_DEFAULTS.autoNudge),
+  forceCompressPlugins: z.array(z.string()).default([...SETTING_DEFAULTS.forceCompressPlugins]),
 })
 
 /**
@@ -209,6 +219,7 @@ export const AcpPluginConfigSchema = z.object({
   nudgeMaxContextLimitPct: markVolatile(z.number().min(0).max(1)),
   nudgeEmergencyThresholdPct: markVolatile(z.number().min(0).max(1)),
   autoNudge: markVolatile(z.boolean()),
+  forceCompressPlugins: markVolatile(z.array(z.string())),
 })
 
 /** What changed between two settings snapshots, and what the engine must do about it. */

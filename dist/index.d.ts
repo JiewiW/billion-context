@@ -155,6 +155,23 @@ export interface AcpConfig {
      */
     readonly forceCompress?: ForceCompressMode;
     /**
+     * Operator whitelist: plugins whose injected frames are FORCED compressible,
+     * overriding whatever the producer declared via `source.form`
+     * (docs/form-spec.md). Empty by default — declare-nothing protects everything.
+     *
+     * The `form` contract asks producers to be honest about their own information
+     * loss; a producer that never adopts it would otherwise keep its frames
+     * uncompressible forever. Checking a plugin here is the operator saying:
+     * I accept those frames are rebuilt or worthless (the settings page's
+     * billion-context tab offers the list).
+     *
+     * Cost is irreversible for the frames removed: a plugin whose frames carry
+     * accumulated conclusions loses that knowledge permanently. Unlike
+     * `forceCompress`, this IS a live settings key — a checked plugin takes
+     * effect on the next classification, no restart.
+     */
+    readonly forceCompressPlugins?: readonly string[];
+    /**
      * How many consecutive provider-confirmed context-overflow failures one
      * agent may answer with an emergency compaction + retry before the original
      * error is preserved (mirrors compaction-basic's `maxOverflowRetries`;
@@ -214,6 +231,7 @@ export declare class AcpCompactionEngine extends CompactionEngine {
         nudgeMaxContextLimitPct: import("@deepseek-ai/schemastery").default<number, number, "plain">;
         nudgeEmergencyThresholdPct: import("@deepseek-ai/schemastery").default<number, number, "plain">;
         autoNudge: import("@deepseek-ai/schemastery").default<boolean, boolean, "plain">;
+        forceCompressPlugins: import("@deepseek-ai/schemastery").default<string[], string[], "plain">;
     }>>, Schemastery.ObjectT<NoInfer<{
         modelContextLimit: import("@deepseek-ai/schemastery").default<number, number, "plain">;
         autoModelContextLimit: import("@deepseek-ai/schemastery").default<boolean, boolean, "plain">;
@@ -221,6 +239,7 @@ export declare class AcpCompactionEngine extends CompactionEngine {
         nudgeMaxContextLimitPct: import("@deepseek-ai/schemastery").default<number, number, "plain">;
         nudgeEmergencyThresholdPct: import("@deepseek-ai/schemastery").default<number, number, "plain">;
         autoNudge: import("@deepseek-ai/schemastery").default<boolean, boolean, "plain">;
+        forceCompressPlugins: import("@deepseek-ai/schemastery").default<string[], string[], "plain">;
     }>>, "plain">;
     /** The framework-agnostic ACP compression core, reused verbatim. */
     readonly kernel: CompressionCore;

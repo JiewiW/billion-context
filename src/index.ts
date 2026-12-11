@@ -57,7 +57,7 @@ import {
   stripOrphanedSurfaceToolMessages,
   type KernelRangeView,
 } from './region.ts'
-import { allLogMessages, extractEventText, isAmbientRow, overflowMarkerSummary, surfaceCoreMessages, surfaceEventsOf, toolCallIdOfResultEvent, traceSessionEvents } from './messages.ts'
+import { allLogMessages, extractEventText, isAmbientRow, overflowMarkerSummary, setForcedCompressPlugins, surfaceCoreMessages, surfaceEventsOf, toolCallIdOfResultEvent, traceSessionEvents } from './messages.ts'
 import { eventAtOf, sessionEventsOf } from './session-events.ts'
 import { ambientIdentityOf, composeAmbientFrame, renderAmbientBody, type AmbientJobRegistry } from './ambient.ts'
 import { shadowedTokensViaMeter } from './host-tokens.ts'
@@ -273,6 +273,23 @@ export interface AcpConfig {
    * `autoTools`, so the escalation copy is settled before the first request.
    */
   readonly forceCompress?: ForceCompressMode
+  /**
+   * Operator whitelist: plugins whose injected frames are FORCED compressible,
+   * overriding whatever the producer declared via `source.form`
+   * (docs/form-spec.md). Empty by default — declare-nothing protects everything.
+   *
+   * The `form` contract asks producers to be honest about their own information
+   * loss; a producer that never adopts it would otherwise keep its frames
+   * uncompressible forever. Checking a plugin here is the operator saying:
+   * I accept those frames are rebuilt or worthless (the settings page's
+   * billion-context tab offers the list).
+   *
+   * Cost is irreversible for the frames removed: a plugin whose frames carry
+   * accumulated conclusions loses that knowledge permanently. Unlike
+   * `forceCompress`, this IS a live settings key — a checked plugin takes
+   * effect on the next classification, no restart.
+   */
+  readonly forceCompressPlugins?: readonly string[]
   /**
    * How many consecutive provider-confirmed context-overflow failures one
    * agent may answer with an emergency compaction + retry before the original
@@ -556,6 +573,15 @@ export class AcpCompactionEngine extends CompactionEngine {
     // unwrap them so preset resolution, the threshold-order assertion and the
     // config snapshot see plain values, not opaque objects.
     this.config = resolveAcpConfig({ ...config, ...liveSettingsFromRefs(filterSettingsEntry(config)) })
+    // Install the operator's forced-compress whitelist into the classifier.
+    // The classifier is a pure function with no config handle (it is called
+    // from the protected-tail scan, the range scanner and the trace collector),
+    // so the whitelist lives as module state there and the engine is its single
+    // writer — at construction and on every settings application (the per-step
+    // resync included). Reading it from `this.config` (rather than the raw
+    // `config`) keeps a composition row and a live settings value resolving
+    // identically.
+    setForcedCompressPlugins(this.config.forceCompressPlugins)
     // Resolve + validate prompt templates BEFORE building env: a template typo
     // must fail engine construction, never silently leak into model context.
     this.prompts = resolvePrompts(config.prompts)
@@ -972,7 +998,12 @@ export class AcpCompactionEngine extends CompactionEngine {
         ...decision,
         messages: [...decision.messages, createUserMessage({
           content: [{ type: 'text', text: FORCE_COMPRESS_INSTRUCTION }],
-          source: { kind: 'plugin:billion-context', form: 'force-compress' },
+          // `form: 'all'` (docs/form-spec.md): this row is re-appended on every
+          // enforced step while the pin holds, so every individual copy is
+          // disposable — the next step rebuilds it. Declaring `all` keeps our
+          // own producer inside the three-tag contract instead of inventing a
+          // private vocabulary the classifier would have to treat as protected.
+          source: { kind: 'plugin:billion-context', form: 'all' },
         })],
       }
     })
@@ -1264,6 +1295,10 @@ export class AcpCompactionEngine extends CompactionEngine {
     }
     if (effect.clearWindowCache) this.windowCache.clear()
     if (effect.clearNudgeDedup) this.lastNudgeTurn.clear()
+    // The whitelist is read by the classifier on every range/barrier decision,
+    // so it must track the live settings value immediately — a checked plugin
+    // that only took effect after a restart would look broken.
+    setForcedCompressPlugins(next.forceCompressPlugins)
   }
 
   /**
