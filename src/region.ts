@@ -31,6 +31,8 @@ import {
   isAgentInstructionsRow,
   isAmbientRow,
   isCheckpointNode,
+  isHostContentRow,
+  isHostSnapshotRow,
   isRealUserTurn,
   isSkillCatalogRow,
   formTagOf,
@@ -39,6 +41,7 @@ import {
   toolCallIdOfResultEvent,
   toolCallsOf,
   withSummaryFramePrefix,
+  type SourceShape,
 } from './messages.ts'
 import { hostMediaStructuralPrice, hostPriceEvent } from './host-tokens.ts'
 import { eventAtOf, sessionEventsOf } from './session-events.ts'
@@ -781,7 +784,11 @@ export interface SeqCompressibleRange {
    * 范围表行的来源身份标签（建议 1）。让模型一眼看出这一行是"真人说的话"还是
    * "宿主/运行时每轮重建的快照"——后者压缩了也不会持久（下一轮宿主重新注入），
    * 前者才需要承担保真责任。取自各 seq 的来源分类，取不到时留空（不编造）。
-   * 形如 `host-frame` / `runtime-meta` / `user` / `tool` / `summary` / `mixed`。
+   * 形如 `host-frame` / `runtime-meta` / `plugin` / `assistant` / `user` / `tool` /
+   * `summary` / `metadata` / `policy` / `mixed`。其中 `runtime-meta` 只指真正的宿主
+   * 内容通道（runtime-context / time-context / ptc-mode），而按 `form` 声明被判定可
+   * 折叠的插件帧标 `plugin`、模型输出标 `assistant`——否则宿主重建的一次性帧与模型
+   * 自己的话都会被读成"用户原话"（审计 session-5763e635）。
    */
   readonly source?: string
 }
@@ -835,10 +842,19 @@ function sourceTagOfEvent(event: SessionEvent): string | undefined {
   // assistant / tool 事件在 provenanceOfEvent 里统一落到 'user-turn'（它们不
   // 投影成 user），所以工具判定必须放在 provenance 分支之前。
   if (event.type !== 'user/message' && isToolEvent(event)) return 'tool'
+  // assistant 散文同理：它既不是用户说的话，也不是工具输出。落到 provenance 的
+  // "不投影成 user → user-turn" 分支会把每一行模型输出标成 `user`（审计
+  // session-5763e635 实测）。标签存在的意义是让模型判断"压了是否要担用户原话的
+  // 保真责任"，标错方向正好相反。
+  if (event.type === 'assistant/message') return 'assistant'
   const provenance = provenanceOfEvent(event, text)
-  // 运行时上下文/ptc-mode 等宿主内容通道（provenance 'host-content'）：内容由
-  // 宿主拼接，模型压完不会改变后续注入，标出来让模型自己权衡。
-  if (provenance === 'host-content') return 'runtime-meta'
+  if (provenance === 'host-content') {
+    // 宿主内容通道（runtime-context / time-context / ptc-mode）保留原名；而按
+    // `form` 声明（或操作者白名单）被判定可折叠的**插件帧**是一次性机器输出，
+    // 标成 `runtime-meta` 会暗示"宿主每轮重建"——实测把 subtodo 提醒也这么说
+    // 了。两者分开：`runtime-meta` 只给真正的内容通道。
+    return isHostContentRow(event) ? 'runtime-meta' : 'plugin'
+  }
   if (provenance === 'engine-metadata') return 'metadata'
   if (provenance === 'checkpoint') return 'summary'
   if (provenance === 'host-policy') return 'policy'
@@ -1213,32 +1229,66 @@ export function newestFormLatestSeqsOf(session: Session): Set<number> {
 }
 
 /**
+ * The newest row of every host state-SNAPSHOT family (`isHostSnapshotRow`):
+ * the runtime-context snapshot and the request clock.
+ *
+ * These rows declare `form: 'snapshot'` — full state, superseding every earlier
+ * copy — but their producer also keeps ONE retained row and re-emits it when a
+ * replacement event cites that row's seq (see `isHostSnapshotRow` for the host
+ * code and the live measurement). That makes "fold the newest copy" the one
+ * shape with zero durable return: the tokens come straight back on the next
+ * step. Older copies are merely superseded text and stay foldable, so this
+ * guard is deliberately per-family newest, exactly like `newestFormLatestSeqsOf`
+ * — same log scan, same "a family whose newest frame was compressed away leaves
+ * no guard behind" contract.
+ */
+export function newestSnapshotSeqsOf(session: Session): Set<number> {
+  const newest = new Map<string, number>()
+  const events = sessionEventsOf(session)
+  for (let seq = 0; seq < events.length; seq += 1) {
+    const event = events[seq]
+    if (event === undefined || !isHostSnapshotRow(event)) continue
+    const family = formFamilyKeyOf((event.data as { source?: SourceShape }).source)
+    if (family === undefined) continue
+    newest.set(family, seq)
+  }
+  return new Set(newest.values())
+}
+
+/**
  * Surface seqs NO caller may compress: the CURRENT (newest) injected
  * agent-instructions row of every scope (restricted to rows still visible on
- * the surface — one definition of "current" — `newestInstructionSeqsOf`) PLUS
- * the newest visible REAL user turn (`isRealUserTurn` reverse scan over
- * `session.surface.nodes`, issue #196): a wide or miscalculated model span
- * must never shadow the active question. This guard only covers the NEWEST
- * turn; EVERY real user message is permanently non-compressible because the
- * kernel keeps all `user-turn`-provenance messages verbatim with no window
- * (`collectUserVerbatimIds`), so a range covering an older user turn is still
- * refused by the kernel. `buildCompressibleSeqRanges`
- * never OFFERS them, and both compress entry points (`handleCompress` in
- * src/tools.ts, `/acp-prune compress` in src/commands.ts) probe the RESOLVED
- * span against this set and HARD-REJECT a covering range before the kernel
- * applies it, so nothing durable lands and no phantom block can exist. This
- * supersedes the earlier F7 draft (warn only): folding a current copy reclaims
- * nothing — the host re-injects it — and folding the active user turn loses the
- * conversation intent, so neither has a legitimate outcome to warn about.
- * Deliberately NARROW (issue #71 review F4): for instruction rows, only CURRENT
- * ones — the audited loop driver; for skill catalogs (issue #185) it is the ONE
- * visible copy, because unlike AGENTS.md the host does NOT re-send a folded
- * catalog (resend is keyed on the digest, which a fold cannot change), so
- * folding it loses skill discovery until the catalog actually changes.
+ * the surface — one definition of "current" — `newestInstructionSeqsOf`), the
+ * newest visible row of every host state-snapshot family (`newestSnapshotSeqsOf`),
+ * and EVERY real user turn (`isRealUserTurn`): a wide or miscalculated model
+ * span must never shadow the active question, a snapshot the host would have to
+ * re-emit, or any message the kernel will refuse to fold.
+ *
+ * The user-turn half covers ALL of them, not just the newest. The kernel keeps
+ * every `user-turn`/`user-material` message verbatim with no window
+ * (`collectUserVerbatimIds`) and THROWS for the whole batch when one is hit, so
+ * an offered or hand-built range that covers an older user turn can only end two
+ * ways: the kernel rejects the call (five otherwise-valid ranges landed zero
+ * blocks and forced a native compaction in session-5763e635, compress seq
+ * 28106) or, worse, the model retries the same dead range. `buildCompressibleSeqRanges`
+ * therefore never OFFERS them (they are segment barriers), and both compress
+ * entry points (`handleCompress` in src/tools.ts, `/acp-prune compress` in
+ * src/commands.ts) probe the RESOLVED span against this set and HARD-REJECT a
+ * covering range before the kernel applies it, so nothing durable lands and no
+ * phantom block can exist. This supersedes the earlier F7 draft (warn only):
+ * folding a current copy reclaims nothing — the host re-injects it — and folding
+ * a user turn loses conversation content the kernel protects by contract, so
+ * neither has a legitimate outcome to warn about.
+ * Deliberately NARROW (issue #71 review F4) for the OTHER channels: instruction
+ * rows only CURRENT ones — the audited loop driver; for skill catalogs (issue
+ * #185) it is the ONE visible copy, because unlike AGENTS.md the host does NOT
+ * re-send a folded catalog (resend is keyed on the digest, which a fold cannot
+ * change), so folding it loses skill discovery until the catalog actually
+ * changes; for snapshots it is the ONE retained copy (see `newestSnapshotSeqsOf`).
  * Engine-authored metadata rows (nudge echo, compress-pair stub) stay foldable
- * like main, and STALE copies (older AGENTS.md scopes, superseded catalog rows)
- * stay compressible — removing them while the newest copy stays visible is the
- * real cleanup.
+ * like main, and STALE copies (older AGENTS.md scopes, superseded catalog rows
+ * and snapshot rows) stay compressible — removing them while the newest copy
+ * stays visible is the real cleanup.
  */
 export function guardedSurfaceSeqsOf(session: Session): Set<number> {
   const guarded = new Set<number>()
@@ -1248,20 +1298,22 @@ export function guardedSurfaceSeqsOf(session: Session): Set<number> {
   // offers the range table. If the two disagree the engine reaches its worst
   // state: the model is shown a range, submits it, and is refused.
   const newestFormLatest = newestFormLatestSeqsOf(session)
+  // Host state snapshots (runtime-context / time-context) — MUST mirror
+  // `protectedSurfaceSeqs` for the same reason.
+  const newestSnapshots = newestSnapshotSeqsOf(session)
   for (const seq of session.surface.nodes) {
     const event = eventAtOf(session, seq)
     if (event === undefined) continue
     if (isAgentInstructionsRow(event) && newestInstructions.has(seq)) guarded.add(seq)
     else if (newestCatalog !== null && seq === newestCatalog) guarded.add(seq)
     else if (newestFormLatest.has(seq)) guarded.add(seq)
+    else if (newestSnapshots.has(seq)) guarded.add(seq)
   }
-  for (let index = session.surface.nodes.length - 1; index >= 0; index -= 1) {
-    const seq = session.surface.nodes[index]!
+  // EVERY real user turn (not only the newest): the kernel folds none of them
+  // and rejects the whole batch on the first hit — see the doc above.
+  for (const seq of session.surface.nodes) {
     const event = eventAtOf(session, seq)
-    if (event !== undefined && isRealUserTurn(event)) {
-      guarded.add(seq)
-      break
-    }
+    if (event !== undefined && isRealUserTurn(event)) guarded.add(seq)
   }
   const ambient = ambientGuardSeqOf(session)
   if (ambient !== null) guarded.add(ambient)
@@ -1352,17 +1404,24 @@ function seqOfKernelRef(refs: KernelRangeView['refs'], ref: string): number | nu
 /**
  * Surface seqs the range table must never offer, in two roles: they are skipped
  * when scanning a span AND they split it, because a span that reaches across
- * one would shadow it. Three sources:
+ * one would shadow it. Sources:
  *
  * - the recent tail (`preserveRecent`, default 5) — cheap protection for the
  *   messages the current step is still working with;
- * - the last REAL user turn (never an injected row — see `isRealUserTurn`);
  * - the newest instruction row of every scope: the host re-injects the current
  *   copy of an instruction file the moment it disappears from the surface, so
  *   folding it reclaims nothing (rule 16);
  * - the newest skill-catalog row: the host never re-sends a folded catalog
  *   (resend keyed on the digest), so the visible copy must stay on the
- *   surface (issue #185).
+ *   surface (issue #185);
+ * - the newest state-snapshot row of every family: its producer keeps ONE
+ *   retained row and re-emits the snapshot when that row is replaced — see
+ *   `newestSnapshotSeqsOf`.
+ *
+ * Real user turns are NOT in this set because they no longer need it here: the
+ * range scanner treats every one of them as a barrier (`compressibleSegmentsOf`),
+ * which both splits the span and keeps them out of the table. The last-user-turn
+ * scan below is bell-and-braces on top of that barrier.
  */
 function protectedSurfaceSeqs(session: Session, preserve: number): Set<number> {
   const nodes = session.surface.nodes
@@ -1378,7 +1437,9 @@ function protectedSurfaceSeqs(session: Session, preserve: number): Set<number> {
   // last user message was then left compressible while synthetic output sat
   // safe (issue #71 PR1). The classifier subsumes the narrower guards the old
   // scan carried: checkpoints are their own class, and engine-authored rows
-  // (prune tombstones, compress-pair stubs) are `metadata`.
+  // (prune tombstones, compress-pair stubs) are `metadata`. Redundant with the
+  // user-turn barrier in `compressibleSegmentsOf` by design (that one is the
+  // load-bearing guard; this one survives a regression in it).
   for (let index = nodes.length - 1; index >= 0; index -= 1) {
     const event = eventAtOf(session, nodes[index]!)
     if (event !== undefined && isRealUserTurn(event)) {
@@ -1395,6 +1456,11 @@ function protectedSurfaceSeqs(session: Session, preserve: number): Set<number> {
   // protect nothing and could pin a hole in the geometry.
   const visibleSeqs = new Set<number>(nodes as readonly number[])
   for (const seq of newestFormLatestSeqsOf(session)) {
+    if (visibleSeqs.has(seq)) protectedSeqs.add(seq)
+  }
+  // Host state snapshots: the retained row the host re-emits when it leaves the
+  // surface. Older copies stay offered (real cleanup), the newest does not.
+  for (const seq of newestSnapshotSeqsOf(session)) {
     if (visibleSeqs.has(seq)) protectedSeqs.add(seq)
   }
   // Belt-and-braces alongside the classifier barrier: a catalog row must stay
@@ -1463,6 +1529,15 @@ function compressibleSegmentsOf(
       || protectedSeqs.has(seq)
       || isCheckpointNode(event)
       || isSystemNode(event)
+      // A real user turn is a hard barrier: the kernel keeps every
+      // `user-turn`/`user-material` message verbatim with no window and THROWS
+      // for the whole batch when a range covers one, so offering such a range is
+      // offering a call that cannot land. Live-measured (session-5763e635): the
+      // table advertised `seq 11..11 — user 1 | src:user×1`, the model batched it
+      // with four valid ranges, and the kernel rejected all five — zero blocks,
+      // then a forceCompress. Splitting at the turn is also the natural grouping
+      // (one block per stretch of work between user turns).
+      || isRealUserTurn(event)
       // Host policy rows (AGENTS.md injections in both shapes, skill catalogs,
       // unknown plugin rows — `classifySurfaceEvent` 'instruction') are
       // barriers. Compressing the CURRENT copy of an instruction file makes the

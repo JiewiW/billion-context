@@ -53,11 +53,19 @@ source: { kind: `plugin:${PLUGIN_ID}`, plugin: PLUGIN_ID, form: 'all' }
 ### 例 2：状态快照 → `latest`
 
 ```js
-// runtime-context：工作目录、平台、shell 说明
-source: { kind: 'runtime-context', form: 'latest', sections: [...] }
+// runtime-context：工作目录、平台、shell 说明（宿主实际声明的 tag 是 snapshot）
+source: { kind: 'runtime-context', form: 'snapshot', sections: [...] }
 ```
 
 旧快照的每个字段都被新快照包含。保留最新一条即可。
+
+> 实测修正（2026-12 审计 session-5763e635）：宿主没有用 `latest`，而是声明
+> `form: 'snapshot'` —— 三个裁剪 tag 之外的私有词表，所以 `formTagOf` 读不到它。
+> 引擎因此**不靠 form tag 猜快照语义**，而是用 `isHostSnapshotRow` 认 `snapshot`
+> tag 与 `runtime-context` / `time-context` 两个 kind，再按家族只守**最新可见一份**
+> （`newestSnapshotSeqsOf`）：旧副本可折，折最新一份会让宿主在下一 step 原样重贴
+> （dsh-agent-loop `runtime-context.ts` 的 retained + `sourceEventSeqs` 重发门）。
+> `time-context` 同理（E 审计：它曾因 kind 未入表而被当成永久屏障）。
 
 ### 例 3：累积结论 → `protected`
 

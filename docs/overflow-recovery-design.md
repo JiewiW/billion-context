@@ -23,7 +23,7 @@
 - **压力侧自动压缩 = 替模型做语义判断**「哪段内容已经消化完」——这正是 ACP 的立身之本（设计决策 3：自动策略只 nudge，模型决定）。引擎没有这份判断，压缩错了就是永久的信息损失。
 - **超窗是硬失败**：provider 已经拒绝了该请求，模型没有回合，`compress` 工具无法被调用；引擎不动手，会话就卡在错误上。
 - **动作可逆、可重写**：隐藏的是 durable block，原文留在 append-only 日志（`search_context` 仍索引原文、`decompress` 可恢复），模型之后还能对这个 block 再跑一次 `compress` 写一份真正的摘要。信息没有丢，只是暂时折叠。
-- **自动动作的范围不超过模型本来能选的范围**：选举走的是同一张表 `buildCompressibleSeqRanges`（`src/region.ts`），宿主 guard 全部照旧生效——保护近尾（`preserveRecent: 5`）、最后一条真实 user turn（`isRealUserTurn`）、当前指令行（rule 16）、checkpoint、系统节点。因此紧急路径**压不到**模型自己都不允许压的东西。
+- **自动动作的范围不超过模型本来能选的范围**：选举走的是同一张表 `buildCompressibleSeqRanges`（`src/region.ts`），宿主 guard 全部照旧生效——保护近尾（`preserveRecent: 5`）、**每一条**真实 user turn（`isRealUserTurn`：范围表屏障 + 硬拒；内核原文保护对全部 user 消息生效且整批拒绝）、当前指令行（rule 16）、最新状态快照（`newestSnapshotSeqsOf`）、checkpoint、系统节点。因此紧急路径**压不到**模型自己都不允许压的东西。
 
 ## 3. 机制
 

@@ -589,6 +589,27 @@ test('ambient 18: a throwing provider is skipped, never fatal', async () => {
 
 // ── 4. range-table contract (建议 1 + 建议 2) ───────────────────────────────
 
+/** The surface seq of the node an append just landed (append helpers return void). */
+function lastSurfaceSeq(session: Session): number {
+  const nodes = session.surface.nodes
+  return nodes[nodes.length - 1]!
+}
+
+/** Append a real user turn and return its surface seq. */
+function appendUserRow(session: Session, text: string): number {
+  appendUser(session, text)
+  return lastSurfaceSeq(session)
+}
+
+/** Append a user row with an arbitrary source payload and return its surface seq. */
+function appendSourceRow(session: Session, source: Record<string, unknown>, text: string): number {
+  session.append('user/message', createUserMessage({
+    content: [{ type: 'text', text }],
+    source,
+  }), { surfaceOp: 'append' })
+  return lastSurfaceSeq(session)
+}
+
 test('ambient 21: stale [ACP-STATE] frames are never offered as compressible (建议 2)', () => {
   // A frame from an OLD turn is NOT the guarded one (ambientGuardSeqOf returns
   // null once the turn closes), but it is still a per-turn rebuilt host frame:
@@ -610,27 +631,44 @@ test('ambient 21: stale [ACP-STATE] frames are never offered as compressible (�
   assert.deepEqual(covering, [], 'no offered range covers the stale host frame')
 })
 
-test('ambient 22: range rows carry source identity so runtime/host frames are not mistaken for user text (建议 1)', () => {
-  // A runtime-context row and a real user turn both have role=user. The range
-  // table must label them differently (runtime-meta vs user) so the model does
-  // not skip genuine cleanup rows as "old user text" — the exact misread seen
-  // in session-3c447ec6 (seq 11/13/15). preserveRecent:0 keeps the head rows
-  // visible to the table.
+test('ambient 22: range rows carry source identity so host/plugin/model rows are not mistaken for user text (建议 1 + D audit)', () => {
+  // Three channels share role=user/assistant but mean different things, and the
+  // range table must label them apart so the model can weigh "does folding this
+  // cost me fidelity?":
+  //  - a real user turn is now a BARRIER (every user row is — the kernel folds
+  //    none of them), so it must not be offered at all;
+  //  - the NEWEST runtime-context snapshot is the row its producer re-emits, so
+  //    it is guarded too (B audit) — its SUPERSEDED older copy is the row that
+  //    still appears, labelled `runtime-meta`;
+  //  - a plugin-declared foldable frame (`form: 'all'`) is machine output, so it
+  //    is labelled `plugin`, not `runtime-meta` (D audit: subtodo reminders and
+  //    nudge echoes used to claim the host rebuilds them every turn);
+  //  - assistant prose is model output, labelled `assistant` (it used to fall
+  //    through provenanceOfEvent's "not projected as user" branch into `user`).
   const session = Session.create('source-label')
   appendTurn(session, 1)
-  appendUser(session, longText('real-user-question', 120))
-  session.append('user/message', createUserMessage({
-    content: [{ type: 'text', text: longText('runtime-snapshot', 120) }],
-    source: { kind: 'runtime-context' },
-  }), { surfaceOp: 'append' })
-  for (let i = 0; i < 8; i += 1) {
-    appendAssistant(session, longText(`answer-${i}`, 120), 1, i + 1)
+  const realUser = appendUserRow(session, longText('real-user-question', 120))
+  appendAssistant(session, longText('answer-0', 120), 1, 1)
+  const oldSnapshot = appendSourceRow(session, { kind: 'runtime-context' }, longText('old-snapshot', 121))
+  appendAssistant(session, longText('answer-1', 121), 1, 2)
+  const pluginRow = appendSourceRow(session, { kind: 'plugin:dsh-subtodo-trace', plugin: 'dsh-subtodo-trace', form: 'all' }, longText('subtodo', 122))
+  appendAssistant(session, longText('answer-2', 122), 1, 3)
+  const newestSnapshot = appendSourceRow(session, { kind: 'runtime-context' }, longText('newest-snapshot', 123))
+  for (let i = 3; i < 8; i += 1) {
+    appendAssistant(session, longText(`answer-${i}`, 123 + i), 1, i + 1)
   }
 
   const ranges = buildCompressibleSeqRanges(session, wholeSurfaceRangeView(session), { preserveRecent: 0 })
   const labels = ranges.map((r) => r.source).filter((s): s is string => typeof s === 'string')
-  assert.ok(labels.some((l) => l.includes('user')), `a genuine user turn is labeled as user: ${labels}`)
-  assert.ok(labels.some((l) => l.includes('runtime-meta')), `the runtime-context row is labeled runtime-meta: ${labels}`)
+  const covers = (seq: number): boolean => ranges.some((r) => r.start <= seq && seq <= r.end)
+  assert.ok(!covers(realUser), 'a real user turn is never offered (barrier)')
+  assert.ok(!covers(newestSnapshot), 'the newest snapshot row is the one the host re-emits, so it is guarded')
+  assert.ok(covers(oldSnapshot), 'a superseded snapshot copy is still offered')
+  assert.ok(covers(pluginRow), 'a form:"all" plugin frame folds like ordinary content')
+  assert.ok(labels.some((l) => l.includes('runtime-meta')), `the superseded runtime-context row is labeled runtime-meta: ${labels}`)
+  assert.ok(labels.some((l) => l.includes('plugin')), `a plugin-declared frame is labeled plugin: ${labels}`)
+  assert.ok(labels.some((l) => l.includes('assistant')), `assistant prose is labeled assistant: ${labels}`)
+  assert.ok(!labels.some((l) => l.includes('user')), `no row claims to be the user's words: ${labels}`)
 
   // And the default template renders the {source} placeholder by contract.
   assert.match(DEFAULT_PROMPTS.rangeTable.line, /\{source\}/, 'the default range line carries {source}')

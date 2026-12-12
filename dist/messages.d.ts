@@ -428,6 +428,21 @@ export declare function traceSessionEvents(session: Session): void;
  * message was left compressible while synthetic output sat safe.
  */
 export declare function isRealUserTurn(event: SessionEvent): boolean;
+/**
+ * Whether a surface event is a host state-snapshot row (see
+ * SNAPSHOT_CONTENT_KINDS). Recognizes the producers' DECLARED form tag as well
+ * as the two audited kinds, so a future snapshot channel is guarded without an
+ * engine release; the kind list is the fallback for a row that omits the tag.
+ */
+export declare function isHostSnapshotRow(event: SessionEvent): boolean;
+/**
+ * Whether a row belongs to one of the host's CONTENT channels (runtime
+ * snapshot, request clock, deferred-tool context, approval notice) rather than
+ * being the user speaking. Same two tables `provenanceOfEvent` uses for its
+ * `host-content` answer — exported so the range table's source label cannot
+ * drift from it (`runtime-meta` vs the plugin-declared `plugin` label).
+ */
+export declare function isHostContentRow(event: SessionEvent): boolean;
 /** 长度门槛，与 acpk 的 `QUOTE_LONG_CHARS` 对齐：短消息不存在"材料"问题。 */
 export declare const MATERIAL_MIN_CHARS = 500;
 /** 行数门槛：单行的长报错不算材料（它没有"正文 + 说明"的两层结构）。 */

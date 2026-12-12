@@ -443,9 +443,16 @@ export function eventsToCoreMessages(events: readonly SessionEvent[], toolNames?
  *
  * 为什么可以只留最新一份（而不是"缓存 + 增量"）：
  * 快照文本自身声明 `This snapshot supersedes earlier runtime context`，即后一份是
- * **全量状态**、对前一份没有增量语义。宿主的追加门是「本次快照文本与 retained 不同才
- * 追加一行」（见 REAL_CONTENT_PLUGINS 注释），与我们是否投影旧行无关，因此折叠旧行
- * **不会**诱发宿主重注入循环。
+ * **全量状态**、对前一份没有增量语义 —— 所以丢弃**旧**行无损。
+ *
+ * ⚠️ 只对旧行成立（2026-12 实测修正）：宿主的重发门是「本次快照文本与 retained
+ * 不同才追加一行」，但 retained 的失效条件是**替换事件引用了 retained 所在 seq**
+ * （dsh-agent-loop `runtime-context.ts`：`sourceEventSeqs.includes(retained.seq)`
+ * → `retained = null` → 下一步 `project()` 重render 一份带 "It replaces earlier
+ * versions" 的快照）。因此折叠**最新**那一份会让宿主立刻重贴（session-5763e635：
+ * 折 seq 13 → 18s 后 seq 14020 重贴同文；再折 14020 → seq 24211 又贴一次）。
+ * 最新可见副本由 region.ts 的 `newestSnapshotSeqsOf` 在范围表与硬拒两处守卫；
+ * 本函数（按指纹只留最后一条）保留的正是最新一份，与那条守卫一致。
  *
  * 口径：同一份快照的稳定指纹 = 归一化后的前 {@link SNAPSHOT_FP_CHARS} 字符
  * （与 5a 插桩的 `fp120` 同源）。同指纹分组内只保留**最后**一条。
@@ -707,6 +714,15 @@ const REAL_CONTENT_PLUGINS: ReadonlySet<string> = new Set([
 const REAL_CONTENT_KINDS: ReadonlySet<string> = new Set([
   'runtime-context', // dynamic-context snapshot (was '@deepseek-ai/dsh-system-prompt')
   'ptc-mode', // deferred tool context (was 'tools-ptc' / 'tools-code-mode')
+  // Request clock (dsh-time-context). It ships the SAME source shape and the
+  // same declared `form: 'snapshot'` tag as runtime-context, so it must not sit
+  // on the opposite side of the classification: as an unaudited direct kind it
+  // was a PERMANENT barrier, which cut every compressible span around a ~262
+  // character clock row (audit of session-5763e635: three such rows fragmented
+  // the geometry) while the structurally identical runtime-context row folded.
+  // The newest visible copy is guarded exactly like runtime-context — see
+  // `isHostSnapshotRow` and region.ts `newestSnapshotSeqsOf`.
+  'time-context',
 ])
 
 /** Audited relay kinds: not the user speaking, but genuine conversation content. */
@@ -1156,6 +1172,62 @@ export function isRealUserTurn(event: SessionEvent): boolean {
   const kind = source?.kind
   if (typeof kind === 'string' && REAL_CONTENT_KINDS.has(kind)) return false
   return kind !== 'subagent-report' && kind !== 'subagent-settled'
+}
+
+/**
+ * Host channels that push a FULL STATE SNAPSHOT as a user row (`form:
+ * 'snapshot'`): the loop-owned runtime-context snapshot and the request clock
+ * (dsh-time-context).
+ *
+ * Their producer keeps ONE retained row and treats the surface as its ledger:
+ * a replacement event that cites the retained seq drops the retained state, and
+ * the next step re-emits the snapshot (`RuntimeContextProjection` in
+ * dsh-agent-loop — `isReplacementSurfaceEvent(event)` &&
+ * `event.sourceEventSeqs.includes(retained.seq)` → `retained = null` →
+ * `project()` renders the "It replaces earlier versions" intro). Measured live
+ * in session-5763e635: folding the snapshot at seq 13 produced an identical
+ * re-paste at seq 14020, and folding that copy produced seq 24211.
+ *
+ * So the NEWEST VISIBLE row of each such family must stay on the surface
+ * (region.ts guards it in both `protectedSurfaceSeqs` and
+ * `guardedSurfaceSeqsOf`); older copies are superseded text and fold safely.
+ */
+const SNAPSHOT_CONTENT_KINDS: ReadonlySet<string> = new Set([
+  'runtime-context',
+  'time-context',
+])
+
+/** The producers' own declared tag for a full-state snapshot row (NOT one of the three pruning tags, so `formTagOf` reports undefined for it). */
+const SNAPSHOT_FORM = 'snapshot'
+
+/**
+ * Whether a surface event is a host state-snapshot row (see
+ * SNAPSHOT_CONTENT_KINDS). Recognizes the producers' DECLARED form tag as well
+ * as the two audited kinds, so a future snapshot channel is guarded without an
+ * engine release; the kind list is the fallback for a row that omits the tag.
+ */
+export function isHostSnapshotRow(event: SessionEvent): boolean {
+  if (event.type !== 'user/message') return false
+  const source = (event.data as { source?: SourceShape }).source
+  if (source === undefined) return false
+  if (source.form === SNAPSHOT_FORM) return true
+  return typeof source.kind === 'string' && SNAPSHOT_CONTENT_KINDS.has(source.kind)
+}
+
+/**
+ * Whether a row belongs to one of the host's CONTENT channels (runtime
+ * snapshot, request clock, deferred-tool context, approval notice) rather than
+ * being the user speaking. Same two tables `provenanceOfEvent` uses for its
+ * `host-content` answer — exported so the range table's source label cannot
+ * drift from it (`runtime-meta` vs the plugin-declared `plugin` label).
+ */
+export function isHostContentRow(event: SessionEvent): boolean {
+  if (event.type !== 'user/message') return false
+  const source = (event.data as { source?: SourceShape }).source
+  if (source === undefined) return false
+  const plugin = sourcePluginOf(source)
+  if (plugin !== undefined && REAL_CONTENT_PLUGINS.has(plugin)) return true
+  return typeof source.kind === 'string' && REAL_CONTENT_KINDS.has(source.kind)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

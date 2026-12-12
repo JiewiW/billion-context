@@ -144,7 +144,7 @@ test('#185: the range table splits at a source-less catalog row and the REAL las
   assert.ok(!covers(catalog), `no offered range may contain the catalog row (seq ${catalog})`)
   assert.ok(!covers(realLastUser), `the real last user turn (seq ${realLastUser}) stays protected even though a catalog row lands after it`)
   assert.ok(ranges.length >= 2, `segments split at the catalog row (got ${ranges.length})`)
-  assert.ok(covers(1), 'the pre-barrier segment is still offered')
+  assert.ok(covers(2), 'the pre-barrier segment is still offered (seq 1 is a user turn and a barrier)')
 })
 
 
@@ -175,8 +175,10 @@ test('#185: /acp-prune compress hard-rejects the same span on the human path', a
     signal: new AbortController().signal,
   } as never) as Promise<{ kind: string; text: string }>
 
-  // Explicit human intent does not override the arithmetic either.
-  const rejected = await run(`compress 1 ${currentCatalog} stale early work folded away`)
+  // Explicit human intent does not override the arithmetic either. The span
+  // starts at the assistant row (seq 5): every real user turn is a hard barrier,
+  // so a span from seq 1 would be refused for the user rows instead.
+  const rejected = await run(`compress 5 ${currentCatalog} stale early work folded away`)
   assert.equal(rejected.kind, 'success')
   assert.match(rejected.text, /rejected/)
   assert.match(rejected.text, new RegExp(`seq ${currentCatalog}`), 'the current catalog row is named')
@@ -186,8 +188,9 @@ test('#185: /acp-prune compress hard-rejects the same span on the human path', a
     'nothing durable landed — the human command cannot bypass the gate',
   )
 
-  // The stale-copy cleanup path still works through the command too.
-  const accepted = await run('compress 1 5 stale early work folded away')
+  // The stale-copy cleanup path still works through the command too: the stale
+  // catalog row sits next to an assistant row, with no user turn in between.
+  const accepted = await run('compress 2 3 stale early work folded away')
   assert.equal(accepted.kind, 'success')
   assert.doesNotMatch(accepted.text, /rejected/)
   assert.ok(

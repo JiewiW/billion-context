@@ -360,6 +360,42 @@ function unwrapEnvelope<T extends object>(args: T): T {
 }
 
 /**
+ * The top-level properties compress consumes. Everything else is a caller
+ * mistake; the wrapped-`arguments` envelope is only read when `content` is
+ * absent (see `unwrapCompressArgs`).
+ */
+const COMPRESS_TOP_LEVEL_KEYS: ReadonlySet<string> = new Set(['arguments', 'topic', 'content'])
+
+/**
+ * Refuse top-level arguments compress would silently IGNORE.
+ *
+ * Two live shapes motivated this. (1) A call carrying BOTH carriers —
+ * `{ arguments: '{"topic": "…"}', content: [...] }` — took the unwrapped path,
+ * so the envelope (and the topic inside it) was dropped without a word and the
+ * block landed as `(no topic)` (session-5763e635, tool call seq 24148).
+ * (2) Any other unknown top-level key (a `ranges` typo, a stray `summary`) is
+ * equally invisible: the schema declares no `additionalProperties` at the top
+ * level because the wrapped form must pass, so the host gate cannot catch it.
+ * Both are reported as ONE violation class with the fix named: per-range labels
+ * belong inside each content entry.
+ */
+export function rejectIgnoredTopLevelArgs(args: CompressArgs): void {
+  const violations: string[] = []
+  if (args.content !== undefined && args.arguments !== undefined) {
+    violations.push(
+      `"arguments" is ignored when "content" is also passed at the top level (the envelope is only read when content is absent), so its keys were dropped — pass ONE carrier (prefer content directly) and put per-range labels inside each entry: compress({ content: [{ startSeq, endSeq, summary, topic }] })`,
+    )
+  }
+  const unknown = Object.keys(args).filter((key) => !COMPRESS_TOP_LEVEL_KEYS.has(key))
+  for (const key of unknown) {
+    violations.push(
+      `"${key}" is not a compress argument and would be ignored — compress takes content[] (each entry: startSeq, endSeq, summary, optional topic/verifiedReadings) plus an optional top-level topic fallback`,
+    )
+  }
+  if (violations.length > 0) throw new ToolArgsError(violations)
+}
+
+/**
  * Enforce the items-level `required` contract on the EFFECTIVE content, after
  * the wrapped-arguments envelope has been peeled. The DSH schema gate only
  * sees the model's top-level arguments object — when the call arrives wrapped
@@ -552,13 +588,24 @@ export function protectedRowRejectionNote(
 ): string {
   const preview = hits.slice(0, 4).join(', ')
   const more = hits.length > 4 ? ` +${hits.length - 4} more` : ''
-  const first = shadowed.indexOf(hits[0]!)
-  const last = shadowed.indexOf(hits[hits.length - 1]!)
-  const before = first > 0 ? shadowed.slice(0, first) : []
-  const after = last >= 0 && last < shadowed.length - 1 ? shadowed.slice(last + 1) : []
-  const slices = [before, after]
-    .filter((slice) => slice.length > 0)
-    .map((slice) => `${slice[0]}..${slice[slice.length - 1]}`)
+  // EVERY carrier-free run, not just the head and tail: since every real user
+  // turn is guarded, a span between two user turns has the offending rows at BOTH
+  // edges and the usable work sits in the MIDDLE — naming only the head/tail
+  // slices told the model "no part of this span is compressible" when seq 2..4
+  // was perfectly compressible.
+  const hitSet = new Set(hits)
+  const runs: number[][] = []
+  let run: number[] = []
+  for (const seq of shadowed) {
+    if (hitSet.has(seq)) {
+      if (run.length > 0) runs.push(run)
+      run = []
+      continue
+    }
+    run.push(seq)
+  }
+  if (run.length > 0) runs.push(run)
+  const slices = runs.map((slice) => `${slice[0]}..${slice[slice.length - 1]}`)
   const recovery = slices.length === 0
     ? 'no part of this span is compressible while those rows are current — pick an OLDER span instead (acp_status lists the live ranges)'
     : `the compressible part of this span is seq ${slices.join(' and ')} — submit them as separate content entries (or two compress calls), each with its own summary`
@@ -590,7 +637,8 @@ export function protectedRowRejectionNote(
     // Per-channel WHY (issue #185): the guarded channels fail differently when
     // folded — AGENTS.md comes straight back (host presence gate); a skill
     // catalog never does (resend keyed on the catalog digest, not visibility);
-    // and the active user turn would vanish from the surface entirely.
+    // and a user turn is refused by the kernel outright (any covered user row
+    // rejects the whole batch), so the range can never land as asked.
     if (hasInstructions) {
       reasons.push('the host re-injects the newest AGENTS.md copy the moment it leaves the surface, so compressing it reclaims nothing')
     }
@@ -598,15 +646,16 @@ export function protectedRowRejectionNote(
       reasons.push('a folded skill catalog is never re-sent — its resend gate is the catalog digest, which folding cannot change')
     }
     if (hasUserTurn) {
-      reasons.push('the active user message must stay live to preserve conversation intent')
+      reasons.push('user messages stay verbatim — the kernel folds none of them and rejects the WHOLE batch when one is covered, so this span can never land as asked')
     }
   }
-  // A hit set that is ONLY the active user turn must not be explained with the
+  // A hit set that is ONLY user turns must not be explained with the
   // AGENTS.md re-injection story (or its stale-copy escape): neither applies to
-  // a user message. `guardedSurfaceSeqsOf` may also protect the newest real user
-  // turn alongside the policy rows, hence the two labels.
+  // a user message. `guardedSurfaceSeqsOf` protects EVERY real user turn
+  // alongside the policy rows, hence the two labels — and "CURRENT" is wrong
+  // for an older user turn, which is guarded for a different reason.
   const userOnly = hasUserTurn && !hasInstructions && !hasCatalog
-  const rowLabel = hasUserTurn ? 'CURRENT guarded row(s)' : 'CURRENT injected instruction row(s)'
+  const rowLabel = hasUserTurn ? 'guarded row(s)' : 'CURRENT injected instruction row(s)'
   const staleCopyTail = userOnly ? '' : ' (older/stale copies of the same channel are fine to compress)'
   return `  seqs ${start}..${end} rejected — the span covers ${hits.length} ${rowLabel} (seq ${preview}${more}); ${reasons.join('; ')} — ${recovery}${staleCopyTail}`
 }
@@ -721,6 +770,9 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
   // Tolerate the wrapped-arguments forms some models emit (double-nested
   // `{ arguments: "..." }`), which the old DSH validator surfaced as
   // `"arguments" must be an object` and sent the model into a retry loop.
+  // Refuse the mixed/unknown-key shapes FIRST: unwrapping would silently drop
+  // whatever the ignored carrier held (see rejectIgnoredTopLevelArgs).
+  rejectIgnoredTopLevelArgs(args)
   const unwrapped = unwrapCompressArgs(args)
   if (unwrapped === null) {
     return {

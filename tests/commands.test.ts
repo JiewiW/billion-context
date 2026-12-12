@@ -130,7 +130,9 @@ test('M4: /acp-prune compress stamps the summary with the LIVE route, not stale 
   const env = makeEnv(128000)
   const session = buildSession(12)
   session.append('request/context', { provider: 'live-provider', model: 'live-model' })
-  await runAcp(env, fakeAgent(session), 'compress 1 5 Authentication system: JWT access tokens with 15 minute expiry, refresh tokens in Redis with 30 day TTL.')
+  // seq 2 is the first assistant row (seq 1 is a user turn — every real user
+  // turn is a hard barrier now, so the span starts after it).
+  await runAcp(env, fakeAgent(session), 'compress 2 2 Authentication system: JWT access tokens with 15 minute expiry, refresh tokens in Redis with 30 day TTL.')
 
   const summaryEvent = session.snapshotEvents().find((event) => event.type === 'compaction/summary')
   assert.ok(summaryEvent, 'compaction/summary landed')

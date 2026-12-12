@@ -109,6 +109,34 @@ export declare const compressParameters: {
 };
 /** Exported so the ref-width contract test can pin it without a 100K-message fixture. */
 export declare function mnRefIndex(value: string): number | null;
+interface CompressArgs {
+    /** Tolerated wrapped-arguments form (model-generated double-nesting). */
+    arguments?: string | {
+        content?: CompressArgs['content'];
+    };
+    topic?: string;
+    content?: Array<{
+        startSeq: number | string;
+        endSeq: number | string;
+        summary: string;
+        topic?: string;
+        verifiedReadings?: string[];
+    }>;
+}
+/**
+ * Refuse top-level arguments compress would silently IGNORE.
+ *
+ * Two live shapes motivated this. (1) A call carrying BOTH carriers —
+ * `{ arguments: '{"topic": "…"}', content: [...] }` — took the unwrapped path,
+ * so the envelope (and the topic inside it) was dropped without a word and the
+ * block landed as `(no topic)` (session-5763e635, tool call seq 24148).
+ * (2) Any other unknown top-level key (a `ranges` typo, a stray `summary`) is
+ * equally invisible: the schema declares no `additionalProperties` at the top
+ * level because the wrapped form must pass, so the host gate cannot catch it.
+ * Both are reported as ONE violation class with the fix named: per-range labels
+ * belong inside each content entry.
+ */
+export declare function rejectIgnoredTopLevelArgs(args: CompressArgs): void;
 /**
  * Summary gate for host-state frames.
  *
@@ -217,3 +245,4 @@ export declare function edgeRefForSeq(session: Session, byRaw: Readonly<Record<s
 export declare function buildSearchDocs(session: Session): SearchDoc[];
 /** Build the four ACP model tools bound to one engine. */
 export declare function makeTools(env: ToolEnvironment): ToolDefinition[];
+export {};

@@ -9808,8 +9808,17 @@ var REAL_CONTENT_PLUGINS = /* @__PURE__ */ new Set([
 var REAL_CONTENT_KINDS = /* @__PURE__ */ new Set([
   "runtime-context",
   // dynamic-context snapshot (was '@deepseek-ai/dsh-system-prompt')
-  "ptc-mode"
+  "ptc-mode",
   // deferred tool context (was 'tools-ptc' / 'tools-code-mode')
+  // Request clock (dsh-time-context). It ships the SAME source shape and the
+  // same declared `form: 'snapshot'` tag as runtime-context, so it must not sit
+  // on the opposite side of the classification: as an unaudited direct kind it
+  // was a PERMANENT barrier, which cut every compressible span around a ~262
+  // character clock row (audit of session-5763e635: three such rows fragmented
+  // the geometry) while the structurally identical runtime-context row folded.
+  // The newest visible copy is guarded exactly like runtime-context — see
+  // `isHostSnapshotRow` and region.ts `newestSnapshotSeqsOf`.
+  "time-context"
 ]);
 var AUDITED_RELAY_KINDS = /* @__PURE__ */ new Set([
   "subagent-report",
@@ -9965,6 +9974,26 @@ function isRealUserTurn(event) {
   const kind = source?.kind;
   if (typeof kind === "string" && REAL_CONTENT_KINDS.has(kind)) return false;
   return kind !== "subagent-report" && kind !== "subagent-settled";
+}
+var SNAPSHOT_CONTENT_KINDS = /* @__PURE__ */ new Set([
+  "runtime-context",
+  "time-context"
+]);
+var SNAPSHOT_FORM = "snapshot";
+function isHostSnapshotRow(event) {
+  if (event.type !== "user/message") return false;
+  const source = event.data.source;
+  if (source === void 0) return false;
+  if (source.form === SNAPSHOT_FORM) return true;
+  return typeof source.kind === "string" && SNAPSHOT_CONTENT_KINDS.has(source.kind);
+}
+function isHostContentRow(event) {
+  if (event.type !== "user/message") return false;
+  const source = event.data.source;
+  if (source === void 0) return false;
+  const plugin = sourcePluginOf(source);
+  if (plugin !== void 0 && REAL_CONTENT_PLUGINS.has(plugin)) return true;
+  return typeof source.kind === "string" && REAL_CONTENT_KINDS.has(source.kind);
 }
 var MATERIAL_MIN_CHARS = 500;
 var MATERIAL_MIN_LINES = 6;
@@ -10582,8 +10611,11 @@ function sourceTagOfEvent(event) {
   const text = extractEventText(event);
   if (isAmbientRow(event)) return "host-frame";
   if (event.type !== "user/message" && isToolEvent(event)) return "tool";
+  if (event.type === "assistant/message") return "assistant";
   const provenance = provenanceOfEvent(event, text);
-  if (provenance === "host-content") return "runtime-meta";
+  if (provenance === "host-content") {
+    return isHostContentRow(event) ? "runtime-meta" : "plugin";
+  }
   if (provenance === "engine-metadata") return "metadata";
   if (provenance === "checkpoint") return "summary";
   if (provenance === "host-policy") return "policy";
@@ -10799,25 +10831,35 @@ function newestFormLatestSeqsOf(session) {
   }
   return new Set(newest.values());
 }
+function newestSnapshotSeqsOf(session) {
+  const newest = /* @__PURE__ */ new Map();
+  const events = sessionEventsOf(session);
+  for (let seq = 0; seq < events.length; seq += 1) {
+    const event = events[seq];
+    if (event === void 0 || !isHostSnapshotRow(event)) continue;
+    const family = formFamilyKeyOf(event.data.source);
+    if (family === void 0) continue;
+    newest.set(family, seq);
+  }
+  return new Set(newest.values());
+}
 function guardedSurfaceSeqsOf(session) {
   const guarded = /* @__PURE__ */ new Set();
   const newestInstructions = newestInstructionSeqsOf(session);
   const newestCatalog = newestSkillCatalogSeqOf(session);
   const newestFormLatest = newestFormLatestSeqsOf(session);
+  const newestSnapshots = newestSnapshotSeqsOf(session);
   for (const seq of session.surface.nodes) {
     const event = eventAtOf(session, seq);
     if (event === void 0) continue;
     if (isAgentInstructionsRow(event) && newestInstructions.has(seq)) guarded.add(seq);
     else if (newestCatalog !== null && seq === newestCatalog) guarded.add(seq);
     else if (newestFormLatest.has(seq)) guarded.add(seq);
+    else if (newestSnapshots.has(seq)) guarded.add(seq);
   }
-  for (let index = session.surface.nodes.length - 1; index >= 0; index -= 1) {
-    const seq = session.surface.nodes[index];
+  for (const seq of session.surface.nodes) {
     const event = eventAtOf(session, seq);
-    if (event !== void 0 && isRealUserTurn(event)) {
-      guarded.add(seq);
-      break;
-    }
+    if (event !== void 0 && isRealUserTurn(event)) guarded.add(seq);
   }
   const ambient = ambientGuardSeqOf(session);
   if (ambient !== null) guarded.add(ambient);
@@ -10865,6 +10907,9 @@ function protectedSurfaceSeqs(session, preserve) {
   for (const seq of newestFormLatestSeqsOf(session)) {
     if (visibleSeqs.has(seq)) protectedSeqs.add(seq);
   }
+  for (const seq of newestSnapshotSeqsOf(session)) {
+    if (visibleSeqs.has(seq)) protectedSeqs.add(seq);
+  }
   const newestCatalog = newestSkillCatalogSeqOf(session);
   if (newestCatalog !== null) protectedSeqs.add(newestCatalog);
   const ambient = ambientGuardSeqOf(session);
@@ -10883,7 +10928,7 @@ function compressibleSegmentsOf(session, fromIndex, toIndex, protectedSeqs, medi
     const seq = nodes[index];
     if (seq === void 0) continue;
     const event = eventAtOf(session, seq);
-    if (event === void 0 || protectedSeqs.has(seq) || isCheckpointNode(event) || isSystemNode(event) || classifySurfaceEvent(event) === "instruction" || isAmbientRow(event)) {
+    if (event === void 0 || protectedSeqs.has(seq) || isCheckpointNode(event) || isSystemNode(event) || isRealUserTurn(event) || classifySurfaceEvent(event) === "instruction" || isAmbientRow(event)) {
       flush();
       continue;
     }
@@ -11803,6 +11848,22 @@ function unwrapEnvelope(args) {
   if (typeof inner !== "object" || inner === null || Array.isArray(inner)) return args;
   return { ...args, ...inner };
 }
+var COMPRESS_TOP_LEVEL_KEYS = /* @__PURE__ */ new Set(["arguments", "topic", "content"]);
+function rejectIgnoredTopLevelArgs(args) {
+  const violations = [];
+  if (args.content !== void 0 && args.arguments !== void 0) {
+    violations.push(
+      `"arguments" is ignored when "content" is also passed at the top level (the envelope is only read when content is absent), so its keys were dropped \u2014 pass ONE carrier (prefer content directly) and put per-range labels inside each entry: compress({ content: [{ startSeq, endSeq, summary, topic }] })`
+    );
+  }
+  const unknown = Object.keys(args).filter((key) => !COMPRESS_TOP_LEVEL_KEYS.has(key));
+  for (const key of unknown) {
+    violations.push(
+      `"${key}" is not a compress argument and would be ignored \u2014 compress takes content[] (each entry: startSeq, endSeq, summary, optional topic/verifiedReadings) plus an optional top-level topic fallback`
+    );
+  }
+  if (violations.length > 0) throw new ToolArgsError(violations);
+}
 function validateContentItems(content) {
   const violations = [];
   content.forEach((item, index) => {
@@ -11870,11 +11931,19 @@ function compressibleSeqSpans(session, turn) {
 function protectedRowRejectionNote(start, end, hits, shadowed, session) {
   const preview = hits.slice(0, 4).join(", ");
   const more = hits.length > 4 ? ` +${hits.length - 4} more` : "";
-  const first = shadowed.indexOf(hits[0]);
-  const last = shadowed.indexOf(hits[hits.length - 1]);
-  const before = first > 0 ? shadowed.slice(0, first) : [];
-  const after = last >= 0 && last < shadowed.length - 1 ? shadowed.slice(last + 1) : [];
-  const slices = [before, after].filter((slice) => slice.length > 0).map((slice) => `${slice[0]}..${slice[slice.length - 1]}`);
+  const hitSet = new Set(hits);
+  const runs = [];
+  let run = [];
+  for (const seq of shadowed) {
+    if (hitSet.has(seq)) {
+      if (run.length > 0) runs.push(run);
+      run = [];
+      continue;
+    }
+    run.push(seq);
+  }
+  if (run.length > 0) runs.push(run);
+  const slices = runs.map((slice) => `${slice[0]}..${slice[slice.length - 1]}`);
   const recovery = slices.length === 0 ? "no part of this span is compressible while those rows are current \u2014 pick an OLDER span instead (acp_status lists the live ranges)" : `the compressible part of this span is seq ${slices.join(" and ")} \u2014 submit them as separate content entries (or two compress calls), each with its own summary`;
   let hasInstructions = false;
   let hasCatalog = false;
@@ -11902,11 +11971,11 @@ function protectedRowRejectionNote(start, end, hits, shadowed, session) {
       reasons.push("a folded skill catalog is never re-sent \u2014 its resend gate is the catalog digest, which folding cannot change");
     }
     if (hasUserTurn) {
-      reasons.push("the active user message must stay live to preserve conversation intent");
+      reasons.push("user messages stay verbatim \u2014 the kernel folds none of them and rejects the WHOLE batch when one is covered, so this span can never land as asked");
     }
   }
   const userOnly = hasUserTurn && !hasInstructions && !hasCatalog;
-  const rowLabel = hasUserTurn ? "CURRENT guarded row(s)" : "CURRENT injected instruction row(s)";
+  const rowLabel = hasUserTurn ? "guarded row(s)" : "CURRENT injected instruction row(s)";
   const staleCopyTail = userOnly ? "" : " (older/stale copies of the same channel are fine to compress)";
   return `  seqs ${start}..${end} rejected \u2014 the span covers ${hits.length} ${rowLabel} (seq ${preview}${more}); ${reasons.join("; ")} \u2014 ${recovery}${staleCopyTail}`;
 }
@@ -11957,6 +12026,7 @@ async function handleCompress(env, args, exec) {
   env.store.set(session, turn.state);
   const byRaw = turn.state.messageRefs.byRaw;
   const byRef = turn.state.messageRefs.byRef;
+  rejectIgnoredTopLevelArgs(args);
   const unwrapped = unwrapCompressArgs(args);
   if (unwrapped === null) {
     return {

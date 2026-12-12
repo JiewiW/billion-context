@@ -118,8 +118,10 @@ test('issue #136: the host-owned system prompt node is never offered as compress
   )
 
   const ranges = buildCompressibleSeqRanges(session, wholeSurfaceRangeView(session), { preserveRecent: 0 })
+  // seq 2 is a real user turn and therefore a barrier; the tool-call/result pair
+  // (seqs 3-4) is the one remaining compressible run.
   assert.equal(ranges.length, 1, 'the system node splits off nothing — the rest forms one range')
-  assert.deepEqual({ start: ranges[0]!.start, end: ranges[0]!.end }, { start: 2, end: 4 })
+  assert.deepEqual({ start: ranges[0]!.start, end: ranges[0]!.end }, { start: 3, end: 4 })
 
   // A stale range whose edge sits on the system node snaps past it instead of
   // trying to shadow it.

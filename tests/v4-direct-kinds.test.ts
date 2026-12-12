@@ -20,7 +20,7 @@ import { Session } from '@deepseek-ai/dsh-session'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 
 import { classifySurfaceEvent, isRealUserTurn } from '../src/messages.ts'
-import { buildCompressibleSeqRanges } from '../src/region.ts'
+import { buildCompressibleSeqRanges, guardedSurfaceSeqsOf } from '../src/region.ts'
 import { sessionEventsOf } from '../src/session-events.ts'
 import { appendAssistant, appendTurn, appendUser, longText, wholeSurfaceRangeView } from './helpers.ts'
 
@@ -58,7 +58,10 @@ function sessionWithTrailingRow(source: Record<string, unknown>): { session: Ses
 }
 
 test('renamed host content channels (direct kinds) are real content, never the user turn', () => {
-  for (const kind of ['runtime-context', 'ptc-mode']) {
+  // `time-context` joined this table in the E-audit fix: it is the same shape as
+  // runtime-context (a `form: 'snapshot'` row from dsh-time-context), so it must
+  // not classify as a permanent barrier while runtime-context folds.
+  for (const kind of ['runtime-context', 'ptc-mode', 'time-context']) {
     assert.equal(classifySurfaceEvent(ev({ kind })), 'real', `${kind}: foldable content`)
     assert.equal(isRealUserTurn(ev({ kind })), false, `${kind}: must not win protection`)
   }
@@ -95,12 +98,31 @@ test('legacy plugin shapes keep their pre-0.1.7 classification (rename parity)',
   assert.equal(isRealUserTurn(ev({ kind: 'subagent-report' })), false)
 })
 
-test('a trailing runtime-context snapshot row does not win last-real-user protection', () => {
-  const { session, realLastUser, trailing } = sessionWithTrailingRow({ kind: 'runtime-context' })
+test('the NEWEST runtime-context snapshot row is guarded; an older copy still folds (B audit)', () => {
+  // Host mechanism (dsh-agent-loop runtime-context.ts): the projection keeps the
+  // seq of the newest visible snapshot. A replacement event that cites that seq
+  // clears the retained state, and the next step re-renders the snapshot — so a
+  // fold of the NEWEST copy reclaims nothing (live-measured three times in
+  // session-5763e635). Older copies are superseded text and fold safely.
+  const session = Session.create('snapshot-newest-guard')
+  appendTurn(session, 1)
+  appendUser(session, longText('q0', 0))                                   // seq 1
+  const older = appendWithSource(session, { kind: 'runtime-context' })     // seq 2 — superseded
+  appendAssistant(session, longText('a0', 1), 1, 1)                        // seq 3
+  appendUser(session, longText('q1', 2))                                   // seq 4
+  appendAssistant(session, longText('a1', 3), 1, 3)                        // seq 5
+  const newest = appendWithSource(session, { kind: 'runtime-context' })    // seq 6 — retained
+  const clock = appendWithSource(session, { kind: 'time-context', form: 'snapshot' }) // seq 7 — retained clock
   const ranges = buildCompressibleSeqRanges(session, wholeSurfaceRangeView(session), { preserveRecent: 0 })
   const covers = (seq: number) => ranges.some((r) => r.start <= seq && seq <= r.end)
-  assert.equal(covers(realLastUser), false, 'the real last user turn stays protected')
-  assert.equal(covers(trailing), true, 'the snapshot row is foldable content, not a barrier')
+  assert.equal(covers(newest), false, 'the retained snapshot row must stay on the surface — folding it makes the host re-paste it')
+  assert.equal(covers(older), true, 'a superseded snapshot copy folds like ordinary content')
+  // Mirror in the hard-reject set: the geometry is not the only gate — a model
+  // can hand-build a range from acp_status refs.
+  const guarded = guardedSurfaceSeqsOf(session)
+  assert.ok(guarded.has(newest), 'the newest runtime-context row is hard-guarded')
+  assert.ok(guarded.has(clock), 'the newest time-context row is guarded by the same family rule (E audit)')
+  assert.ok(!guarded.has(older), 'the superseded copy stays compressible by the model too')
 })
 
 test('a trailing ptc-mode row is foldable and does not win protection', () => {

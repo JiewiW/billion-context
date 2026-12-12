@@ -226,7 +226,11 @@ export interface SeqCompressibleRange {
      * 范围表行的来源身份标签（建议 1）。让模型一眼看出这一行是"真人说的话"还是
      * "宿主/运行时每轮重建的快照"——后者压缩了也不会持久（下一轮宿主重新注入），
      * 前者才需要承担保真责任。取自各 seq 的来源分类，取不到时留空（不编造）。
-     * 形如 `host-frame` / `runtime-meta` / `user` / `tool` / `summary` / `mixed`。
+     * 形如 `host-frame` / `runtime-meta` / `plugin` / `assistant` / `user` / `tool` /
+     * `summary` / `metadata` / `policy` / `mixed`。其中 `runtime-meta` 只指真正的宿主
+     * 内容通道（runtime-context / time-context / ptc-mode），而按 `form` 声明被判定可
+     * 折叠的插件帧标 `plugin`、模型输出标 `assistant`——否则宿主重建的一次性帧与模型
+     * 自己的话都会被读成"用户原话"（审计 session-5763e635）。
      */
     readonly source?: string;
 }
@@ -344,32 +348,54 @@ export declare function newestSkillCatalogSeqOf(session: Session): number | null
  */
 export declare function newestFormLatestSeqsOf(session: Session): Set<number>;
 /**
+ * The newest row of every host state-SNAPSHOT family (`isHostSnapshotRow`):
+ * the runtime-context snapshot and the request clock.
+ *
+ * These rows declare `form: 'snapshot'` — full state, superseding every earlier
+ * copy — but their producer also keeps ONE retained row and re-emits it when a
+ * replacement event cites that row's seq (see `isHostSnapshotRow` for the host
+ * code and the live measurement). That makes "fold the newest copy" the one
+ * shape with zero durable return: the tokens come straight back on the next
+ * step. Older copies are merely superseded text and stay foldable, so this
+ * guard is deliberately per-family newest, exactly like `newestFormLatestSeqsOf`
+ * — same log scan, same "a family whose newest frame was compressed away leaves
+ * no guard behind" contract.
+ */
+export declare function newestSnapshotSeqsOf(session: Session): Set<number>;
+/**
  * Surface seqs NO caller may compress: the CURRENT (newest) injected
  * agent-instructions row of every scope (restricted to rows still visible on
- * the surface — one definition of "current" — `newestInstructionSeqsOf`) PLUS
- * the newest visible REAL user turn (`isRealUserTurn` reverse scan over
- * `session.surface.nodes`, issue #196): a wide or miscalculated model span
- * must never shadow the active question. This guard only covers the NEWEST
- * turn; EVERY real user message is permanently non-compressible because the
- * kernel keeps all `user-turn`-provenance messages verbatim with no window
- * (`collectUserVerbatimIds`), so a range covering an older user turn is still
- * refused by the kernel. `buildCompressibleSeqRanges`
- * never OFFERS them, and both compress entry points (`handleCompress` in
- * src/tools.ts, `/acp-prune compress` in src/commands.ts) probe the RESOLVED
- * span against this set and HARD-REJECT a covering range before the kernel
- * applies it, so nothing durable lands and no phantom block can exist. This
- * supersedes the earlier F7 draft (warn only): folding a current copy reclaims
- * nothing — the host re-injects it — and folding the active user turn loses the
- * conversation intent, so neither has a legitimate outcome to warn about.
- * Deliberately NARROW (issue #71 review F4): for instruction rows, only CURRENT
- * ones — the audited loop driver; for skill catalogs (issue #185) it is the ONE
- * visible copy, because unlike AGENTS.md the host does NOT re-send a folded
- * catalog (resend is keyed on the digest, which a fold cannot change), so
- * folding it loses skill discovery until the catalog actually changes.
+ * the surface — one definition of "current" — `newestInstructionSeqsOf`), the
+ * newest visible row of every host state-snapshot family (`newestSnapshotSeqsOf`),
+ * and EVERY real user turn (`isRealUserTurn`): a wide or miscalculated model
+ * span must never shadow the active question, a snapshot the host would have to
+ * re-emit, or any message the kernel will refuse to fold.
+ *
+ * The user-turn half covers ALL of them, not just the newest. The kernel keeps
+ * every `user-turn`/`user-material` message verbatim with no window
+ * (`collectUserVerbatimIds`) and THROWS for the whole batch when one is hit, so
+ * an offered or hand-built range that covers an older user turn can only end two
+ * ways: the kernel rejects the call (five otherwise-valid ranges landed zero
+ * blocks and forced a native compaction in session-5763e635, compress seq
+ * 28106) or, worse, the model retries the same dead range. `buildCompressibleSeqRanges`
+ * therefore never OFFERS them (they are segment barriers), and both compress
+ * entry points (`handleCompress` in src/tools.ts, `/acp-prune compress` in
+ * src/commands.ts) probe the RESOLVED span against this set and HARD-REJECT a
+ * covering range before the kernel applies it, so nothing durable lands and no
+ * phantom block can exist. This supersedes the earlier F7 draft (warn only):
+ * folding a current copy reclaims nothing — the host re-injects it — and folding
+ * a user turn loses conversation content the kernel protects by contract, so
+ * neither has a legitimate outcome to warn about.
+ * Deliberately NARROW (issue #71 review F4) for the OTHER channels: instruction
+ * rows only CURRENT ones — the audited loop driver; for skill catalogs (issue
+ * #185) it is the ONE visible copy, because unlike AGENTS.md the host does NOT
+ * re-send a folded catalog (resend is keyed on the digest, which a fold cannot
+ * change), so folding it loses skill discovery until the catalog actually
+ * changes; for snapshots it is the ONE retained copy (see `newestSnapshotSeqsOf`).
  * Engine-authored metadata rows (nudge echo, compress-pair stub) stay foldable
- * like main, and STALE copies (older AGENTS.md scopes, superseded catalog rows)
- * stay compressible — removing them while the newest copy stays visible is the
- * real cleanup.
+ * like main, and STALE copies (older AGENTS.md scopes, superseded catalog rows
+ * and snapshot rows) stay compressible — removing them while the newest copy
+ * stays visible is the real cleanup.
  */
 export declare function guardedSurfaceSeqsOf(session: Session): Set<number>;
 /**

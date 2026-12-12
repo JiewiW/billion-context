@@ -384,7 +384,12 @@ window.__ModuleLoader__.load({
     'user-approval': true,
     'tools-ptc': true,
   }
-  var REAL_CONTENT_KINDS = { 'runtime-context': true, 'ptc-mode': true }
+  var REAL_CONTENT_KINDS = { 'runtime-context': true, 'ptc-mode': true, 'time-context': true }
+  /**
+   * 宿主状态快照通道（src/messages.ts:SNAPSHOT_CONTENT_KINDS / isHostSnapshotRow）：
+   * 最新可见一份被运行时守卫（宿主 retained 行被替换就重贴），旧副本可折叠。
+   */
+  var SNAPSHOT_KINDS = { 'runtime-context': true, 'time-context': true }
   var AUDITED_RELAY_KINDS = { 'subagent-report': true, 'subagent-settled': true }
   var HOST_INSTRUCTION_KINDS = { 'agent-instructions': true, 'skill-catalog': true, 'compact-basic': true }
 
@@ -706,6 +711,12 @@ window.__ModuleLoader__.load({
       }
     }
     if (REAL_CONTENT_KINDS[kind] || AUDITED_RELAY_KINDS[kind]) {
+      if (SNAPSHOT_KINDS[kind] || form === 'snapshot') {
+        return {
+          verdict: 'compressible', layer: 'runtime-audit', runtimeClass: runtimeClass,
+          reason: '宿主状态快照（' + (SNAPSHOT_KINDS[kind] ? kind : form) + '）：最新可见一份受保护（宿主在该 retained 行被替换时重贴快照），旧副本可折叠',
+        }
+      }
       return {
         verdict: 'compressible', layer: 'runtime-audit', runtimeClass: runtimeClass,
         reason: '运行时审计 kind（' + kind + '），与 assistant 内容同等可折叠',

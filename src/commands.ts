@@ -129,14 +129,15 @@ function compressText(env: ToolEnvironment, agent: Agent, args: string[]): strin
   }
   // The same hard reject as the compress tool (src/tools.ts): a guarded row —
   // the CURRENT injected instruction row of any scope, the newest visible skill
-  // catalog (issue #185), OR the newest real user turn (issue #196) — cannot be
-  // legitimately compressed by ANY caller, human or model. For instruction rows
-  // the host re-injects the newest AGENTS.md copy unconditionally, so the tokens
-  // come straight back and nothing is reclaimed; a folded skill catalog never
-  // comes back at all (resend keyed on the catalog digest, issue #185); for the
-  // active user turn the question itself would vanish from the surface.
-  // Explicit intent does not override that arithmetic; older copies of the same
-  // channel stay compressible, while every real user message stays verbatim
+  // catalog (issue #185), the newest host state snapshot, OR any real user turn
+  // (issue #196) — cannot be legitimately compressed by ANY caller, human or
+  // model. For instruction rows the host re-injects the newest AGENTS.md copy
+  // unconditionally, so the tokens come straight back and nothing is reclaimed;
+  // a folded skill catalog never comes back at all (resend keyed on the catalog
+  // digest, issue #185); a snapshot is re-emitted by its retained-row gate; and a
+  // user turn is refused by the kernel outright — covering one rejects the whole
+  // batch. Explicit intent does not override that arithmetic; older copies of the
+  // same channel stay compressible, while every real user message stays verbatim
   // (the kernel protects all `user-turn` rows with no window).
   // Probe the span that will ACTUALLY be shadowed — the positional slice the
   // transaction prices and `assertProvenance` verifies — never a numeric

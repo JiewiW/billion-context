@@ -644,12 +644,13 @@ test('M3: decompress keeps every tool-heavy page under the host pruner threshold
     appendToolResult(session, longText(`tool-out`, i), `call_${i}`)
   }
   appendAssistant(session, longText('done', 0), 1, 8)
-  // A follow-up user turn AFTER the span: since issue #196 the newest real
-  // user turn is hard-guarded, so the span below must end before it.
+  // A follow-up user turn AFTER the span: every real user turn is hard-guarded,
+  // so the span below must both start after the request row (seq 1) and end
+  // before it.
   appendUser(session, longText('followup', 99))
   const compress = toolOf(env, 'compress')
   await compress.execute({
-    content: [{ startSeq: 1, endSeq: 14, summary: 'Six large bash tool outputs and their steps: JWT access tokens, Redis refresh tokens, login flow, rate limiting, bcrypt cost 12, session revocation.' }],
+    content: [{ startSeq: 2, endSeq: 14, summary: 'Six large bash tool outputs and their steps: JWT access tokens, Redis refresh tokens, login flow, rate limiting, bcrypt cost 12, session revocation.' }],
   } as never, fakeExec(session))
   const blockId = rebuildBlockLedger(session.snapshotEvents())[0]!.blockId
   const decompress = toolOf(env, 'decompress')
@@ -682,7 +683,9 @@ test('M3/v0.5.0: a range spanning a user turn is rejected with an executable spl
   // 1..5 spans user turns at seq 1 and seq 5. The kernel must refuse rather
   // than silently carve them: a host persists a fold as "replace this span",
   // so a quiet carve would drop the user's own words off the surface without
-  // joining the new block's coverage — loss, not protection.
+  // joining the new block's coverage — loss, not protection. Since the A-audit
+  // fix the HOST refuses first (every real user turn is guarded), which is why
+  // the split hint is the host's wording rather than the kernel's.
   const result = await compress.execute({
     content: [{
       startSeq: 1,
@@ -693,7 +696,76 @@ test('M3/v0.5.0: a range spanning a user turn is rejected with an executable spl
   const text = (result as { text: string }).text
   assert.match(text, /user message/i, 'the rejection names user messages as the cause')
   assert.match(text, /verbatim/, 'the rejection explains WHY (verbatim protection)')
-  assert.match(text, /Compress the remaining part/, 'the rejection carries an executable split hint')
+  assert.match(text, /compressible part of this span is seq 2\.\.4/, 'the rejection carries an executable split hint naming the interior run')
+  assert.match(text, /separate content entries/, 'and tells the model how to re-cut (one entry per run)')
   const ledger = rebuildBlockLedger(session.snapshotEvents())
   assert.equal(ledger.length, 0, 'nothing was folded')
+})
+
+test('M3/C-audit: an OLDER user turn (not the newest) is refused by the host before the kernel poisons the batch', async () => {
+  const env = makeEnv()
+  const session = buildMultiCallSession()
+  const compress = toolOf(env, 'compress')
+  // seq 1 is the FIRST user turn; the newest one is seq 5. The kernel's verbatim
+  // gate has no window, so a batch containing any older user row is rejected
+  // wholesale (live-measured: 5 ranges → zero blocks + a forced compaction). The
+  // host must therefore speak first and name the reason for an OLD row too.
+  const result = await compress.execute({
+    content: [{
+      startSeq: 1,
+      endSeq: 2,
+      summary: 'This summary is long enough to pass the kernel minimum length threshold of fifty characters for the compressible content range.',
+    }],
+  } as never, fakeExec(session))
+  const text = (result as { text: string }).text
+  assert.match(text, /user messages stay verbatim/, 'the user-turn reason is named even for an older turn')
+  assert.doesNotMatch(text, /active user message/, 'the wording is no longer about the "active" turn only')
+  assert.equal(rebuildBlockLedger(session.snapshotEvents()).length, 0, 'nothing was folded')
+})
+
+test('M3/C-audit: ignored top-level arguments are refused instead of silently dropped', async () => {
+  const env = makeEnv()
+  const session = buildMultiCallSession()
+  const compress = toolOf(env, 'compress')
+  const summary = 'This summary is long enough to pass the kernel minimum length threshold of fifty characters for the compressible content range.'
+
+  // The live shape that lost its topic (session-5763e635, tool call seq 24148):
+  // content at the top level AND an `arguments` envelope carrying `topic`. The
+  // envelope is only read when content is absent, so it used to vanish without a
+  // word and the block landed as `(no topic)`.
+  await assert.rejects(
+    async () => compress.execute({
+      content: [{ startSeq: 2, endSeq: 4, summary }],
+      arguments: '{"topic": "plug-in refactor"}',
+    } as never, fakeExec(session)),
+    (error: unknown) => {
+      const message = (error as { message?: string }).message ?? ''
+      assert.match(message, /"arguments" is ignored/)
+      assert.match(message, /topic/)
+      return true
+    },
+  )
+  // An unknown key is equally invisible to the host gate (the top-level schema
+  // cannot set additionalProperties because the wrapped form must pass), so the
+  // handler names it too.
+  await assert.rejects(
+    async () => compress.execute({
+      content: [{ startSeq: 2, endSeq: 4, summary }],
+      ranges: [{ startSeq: 2, endSeq: 4 }],
+    } as never, fakeExec(session)),
+    (error: unknown) => {
+      assert.match((error as { message?: string }).message ?? '', /"ranges" is not a compress argument/)
+      return true
+    },
+  )
+  assert.equal(rebuildBlockLedger(session.snapshotEvents()).length, 0, 'neither call folded anything')
+
+  // The wrapped form remains accepted as-is (models emit it), including the
+  // per-entry topic the label needs.
+  const wrapped = await compress.execute({
+    arguments: JSON.stringify({ content: [{ startSeq: 2, endSeq: 4, summary, topic: 'wrapped call' }] }),
+  } as never, fakeExec(session))
+  assert.match((wrapped as { text: string }).text, /Compressed/)
+  const block = rebuildBlockLedger(session.snapshotEvents())[0]
+  assert.equal(block?.topic, 'wrapped call', 'the topic survives the wrapped form')
 })

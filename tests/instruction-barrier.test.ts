@@ -145,8 +145,8 @@ test('PR1: the range table splits at instruction rows — no offered range conta
     assert.ok(range.start > barrierSeq || range.end < barrierSeq, `range ${range.start}..${range.end} must not contain barrier seq ${barrierSeq}`)
   }
   const covers = (seq: number): boolean => ranges.some((range) => range.start <= seq && seq <= range.end)
-  assert.ok(covers(1), 'the pre-barrier segment is still offered')
-  assert.ok(covers(4), 'the post-barrier segment is still offered')
+  assert.ok(covers(2), 'the pre-barrier segment is still offered (the assistant row after the user turn)')
+  assert.ok(covers(5), 'the post-barrier segment is still offered')
 })
 
 test('PR1: the barrier (not the newest-row pin) excludes NON-newest instruction rows', () => {
@@ -179,7 +179,7 @@ test('PR1: the barrier (not the newest-row pin) excludes NON-newest instruction 
   assert.ok(!covers(catalogSeq), `no offered range may contain the skill-catalog row (seq ${catalogSeq})`)
   assert.ok(!covers(newestSeq), 'nor the newest copy (pinned as well as barred)')
   assert.ok(ranges.length >= 2, `segments split at the instruction rows (got ${ranges.length})`)
-  assert.ok(covers(1) && covers(2), 'the first real segment is still offered')
+  assert.ok(covers(2), 'the first real segment is still offered (the assistant row; seq 1 is a user turn and a barrier)')
 })
 
 test('PR1: engine-authored metadata rows stay foldable — a nudge echo never splits a segment', () => {
@@ -226,7 +226,10 @@ test('PR1: tail-scan regression — the REAL last user message is protected, not
   for (const range of ranges) {
     assert.ok(range.start > 5 || range.end < 5, 'the injected row (last user/message) must not be offered either')
   }
-  assert.ok(covers(1), 'the first real user turn stays compressible')
+  // Since the A-audit fix EVERY real user turn is a barrier, not just the
+  // newest: the kernel folds none of them and rejects the whole batch on the
+  // first hit, so offering an older one was offering a call that cannot land.
+  assert.ok(!covers(1), 'the first real user turn is no longer offered — the kernel never folds a user row')
 })
 
 test('PR1: newestInstructionSeqsOf groups per scope — one newest per file, worktrees tracked separately', () => {
@@ -294,9 +297,12 @@ test('PR1: current-instruction-row gate — pure helpers pin the rejection', () 
   assert.match(one, /stale copies/, 'the model is pointed at the stale-copy escape')
 
   const many = protectedRowRejectionNote(1, 9, [5, 6, 7, 8, 9], [1, 2, 3, 4, 5, 6, 7, 8, 9], noteSession)
-  assert.match(many, /5 CURRENT guarded row\(s\) \(seq 5, 6, 7, 8 \+1 more\)/)
+  // The label says "guarded row(s)" rather than "CURRENT": seqs 7 and 9 are user
+  // turns, which are guarded for a different reason than a current policy row.
+  assert.match(many, /5 guarded row\(s\) \(seq 5, 6, 7, 8 \+1 more\)/)
   assert.match(many, /re-injects the newest AGENTS\.md copy/, 'the instructions reason is named')
   assert.match(many, /never re-sent|catalog digest/, 'the catalog reason is named too — the two channels fail differently')
+  assert.match(many, /user messages stay verbatim/, 'and the user-turn reason, since real user turns are in the hit set')
 })
 
 
@@ -331,7 +337,10 @@ test('PR1: /acp-prune compress rejects a current instruction row exactly like th
 
   // The human path is gated by the SAME arithmetic as the model tool: a span
   // covering the CURRENT row (seq 6) is refused before anything durable lands.
-  const rejected = await run(`compress 1 7 ${summary}`)
+  // The span starts at the assistant row after the last user turn — every real
+  // user row is guarded too, and a span that also covered one would be refused
+  // before the instruction gate is even the interesting reason.
+  const rejected = await run(`compress 4 6 ${summary}`)
   assert.equal(rejected.kind, 'success')
   assert.match(rejected.text, /rejected/)
   assert.match(rejected.text, /seq 6/, 'the current row is named')
@@ -341,9 +350,9 @@ test('PR1: /acp-prune compress rejects a current instruction row exactly like th
   )
 
   // A span covering only the STALE copy compresses normally.
-  const staleOnly = await run(`compress 1 5 ${summary}`)
+  const staleOnly = await run(`compress 4 5 ${summary}`)
   assert.equal(staleOnly.kind, 'success')
-  assert.match(staleOnly.text, /Compressed seqs 1\.\.5/, 'a stale-copy span compresses normally')
+  assert.match(staleOnly.text, /Compressed seqs 4\.\.5/, 'a stale-copy span compresses normally')
 })
 
 test('PR1: the guard probes the POSITIONAL span, not the numeric interval (issue #71 review B1)', () => {
@@ -444,11 +453,11 @@ test('PR1: the rejection names the compressible slices so the model can re-cut i
   assert.match(note, /must stay visible on the surface/, 'unknown channels get the generic reason')
   assert.match(note, /seq 10\.\.12 and 30\.\.31/, 'the legal slices on both sides are named')
   assert.match(note, /separate content entries/, 'the model gets an actionable re-cut, not just "shrink the range"')
-  const fullyCovered = protectedRowRejectionNote(10, 12, [10, 12], [10, 11, 12], session)
+  const fullyCovered = protectedRowRejectionNote(10, 12, [10, 11, 12], [10, 11, 12], session)
   assert.match(fullyCovered, /no part of this span is compressible/, 'a fully covered span says so instead of implying a cut exists')
 })
 
-test('PR: guardedSurfaceSeqsOf guards the newest real user turn', () => {
+test('PR: guardedSurfaceSeqsOf guards EVERY real user turn, newest included', () => {
   const session = Session.create('user-guard')
   appendTurn(session, 1)
   appendUser(session, longText('q0', 0))            // seq 1
@@ -458,7 +467,11 @@ test('PR: guardedSurfaceSeqsOf guards the newest real user turn', () => {
 
   const guarded = guardedSurfaceSeqsOf(session)
   assert.ok(guarded.has(3), 'the newest real user turn (seq 3) is guarded')
-  assert.ok(!guarded.has(1), 'older user turns are not guard-stage rejects (the kernel verbatim gate still refuses every real user message)')
+  // The A-audit fix: an older user turn is guard-stage rejected as well. The
+  // kernel's verbatim gate refuses every real user message and poisons the whole
+  // batch, so the guard must speak before the kernel does.
+  assert.ok(guarded.has(1), 'older real user turns are guarded too — the kernel folds no user row')
+  assert.ok(!guarded.has(2) && !guarded.has(4), 'assistant rows stay compressible')
 })
 
 test('PR #196: the rejection note distinguishes user-turn hits from instruction-row hits', () => {
@@ -469,14 +482,14 @@ test('PR #196: the rejection note distinguishes user-turn hits from instruction-
   appendUser(session, longText('q1', 1))                 // seq 3 — newest real user turn
 
   const userOnly = protectedRowRejectionNote(1, 3, [3], [1, 2, 3], session)
-  assert.match(userOnly, /CURRENT guarded row\(s\)/)
-  assert.match(userOnly, /active user message must stay live/)
+  assert.match(userOnly, /guarded row\(s\)/)
+  assert.match(userOnly, /user messages stay verbatim/)
   assert.doesNotMatch(userOnly, /AGENTS\.md/, 'the re-injection story does not apply to a user message')
   assert.doesNotMatch(userOnly, /stale copies/, 'nor does the stale-copy escape')
   assert.match(userOnly, /seq 1\.\.2/, 'the compressible slice in front of the user turn is named')
 
   const mixed = protectedRowRejectionNote(1, 3, [2, 3], [1, 2, 3], session)
-  assert.match(mixed, /active user message must stay live/)
+  assert.match(mixed, /user messages stay verbatim/)
   assert.match(mixed, /re-injects the newest AGENTS\.md copy/, 'both reasons appear when both row kinds are hit')
   assert.match(mixed, /stale copies/, 'the stale-copy escape still applies to the instruction row')
 

@@ -279,12 +279,14 @@ test('#168: a compress edge on a new-shape checkpoint resolves to its block ref 
   assert.equal(blockRefForSummarySeq(session, 12), 'b2', 'legacy-shape checkpoint resolves to its bN')
   assert.equal(blockRefForSummarySeq(session, 14), null, 'a plain user turn is not a distill edge')
   // The bN is usable as a compress edge end-to-end: distilling it upgrades
-  // the block instead of folding the summary text as plain content.
+  // the block instead of folding the summary text as plain content. The range
+  // names ONLY the checkpoint seq — a span reaching back to seq 1 would also
+  // cover that user turn, which the host now rejects before the kernel sees it.
   const env = makeEnv()
   const compress = makeTools(env).find((definition) => definition.name === 'compress')
   assert.ok(compress, 'compress registered')
   const result = await compress.execute({
-    content: [{ startSeq: 1, endSeq: 6, summary: 'Distilled auth material: JWT rotation, Redis TTL, rate limits.' }],
+    content: [{ startSeq: 6, endSeq: 6, summary: 'Distilled auth material: JWT rotation, Redis TTL, rate limits.' }],
   } as never, fakeExec(session))
   assert.match((result as { text: string }).text, /tier 2/, 'edge on the new-shape checkpoint distills (tier 2)')
 })
