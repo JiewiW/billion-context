@@ -48,7 +48,7 @@ const HELP = `analyze-compressibility.mjs — 会话轨迹注入帧可压缩性�
   -h, --help        显示本帮助
 
 输出：schemaVersion ${core.SCHEMA_VERSION} 的 JSON，含逐帧族的量化指标与判定建议。
-面板入口：设置 → 上下文压缩 (ACP) →「可压缩性检测」标签页。`
+面板入口：设置 → 上下文压缩 (ACP) →「压缩分析」区块。`
 
 function main() {
   const args = parseArgs(process.argv.slice(2))

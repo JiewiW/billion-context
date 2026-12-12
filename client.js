@@ -1,11 +1,14 @@
 /**
- * client.js — billion-context 的设置页独立标签页（web 客户端）。
+ * client.js — billion-context 的设置页标签页（web 客户端）。
  *
- * 职责只有一件事：编辑 `forceCompressPlugins`（运算符白名单，见
- * docs/form-spec.md §「关于面板白名单」）。宿主自带的设置表单只会从
- * `AcpPluginConfigSchema` 渲染标量控件，数组字段既没有勾选框也没有列表，
- * 所以这个页面用 `@deepseek-ai/dsh-client-ui-settings` 的 configForms 直接
- * 读写同一个 namespace，UI 自己画。
+ * 单个「上下文压缩 (ACP)」标签页承载两块内容：
+ *   1. 编辑 `forceCompressPlugins`（运算符白名单，见 docs/form-spec.md
+ *      §「关于面板白名单」）；宿主自带表单只渲染标量控件，数组字段用
+ *      `@deepseek-ai/dsh-client-ui-settings` 的 configForms 直接读写同一
+ *      namespace、UI 自己画。「已安装插件」分组默认折叠。
+ *   2. 会话轨迹「压缩分析」（可压缩性检测）：本地读 JSONL，用与引擎一致的
+ *      判据统计注入帧族，展示概览并下载 JSON；全程在浏览器内，无 RPC。
+ *      压缩分析已并入本标签页，不再单独注册标签。
  *
  * 模块格式遵循 cordis client bundle 契约：
  *   window.__ModuleLoader__.load({ id: <包名>, factory: (require) => module })
@@ -45,6 +48,9 @@ window.__ModuleLoader__.load({
       loadFailed: '读取插件清单失败，可手填插件名。',
       retry: '重试',
       groupInstalled: '已安装插件',
+      collapseInstalled: '展开已安装插件',
+      expandInstalled: '折叠已安装插件',
+      detectSection: '压缩分析',
       groupManual: '手动添加',
       manualHint: '填插件的 source 插件名（通常等于包名），回车加入。',
       manualPlaceholder: '例如 dsh-subtodo-trace',
@@ -88,6 +94,9 @@ window.__ModuleLoader__.load({
       loadFailed: 'Could not read the plugin inventory; you can still type a name.',
       retry: 'Retry',
       groupInstalled: 'Installed plugins',
+      collapseInstalled: 'Expand installed plugins',
+      expandInstalled: 'Collapse installed plugins',
+      detectSection: 'Compression analysis',
       groupManual: 'Add manually',
       manualHint: 'Enter the source plugin name (usually the package name) and press Enter.',
       manualPlaceholder: 'e.g. dsh-subtodo-trace',
@@ -127,6 +136,8 @@ window.__ModuleLoader__.load({
       intro: { margin: 0, color: 'var(--dsw-alias-label-tertiary)', fontSize: '13px', lineHeight: '20px' },
       block: { border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '8px', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' },
       blockTitle: { margin: 0, fontSize: '14px', fontWeight: 600 },
+      collapseToggle: { display: 'flex', alignItems: 'center', gap: '6px', border: 'none', background: 'transparent', color: 'var(--dsw-alias-label-secondary)', font: 'inherit', fontSize: '14px', fontWeight: 600, cursor: 'pointer', padding: 0 },
+      collapseArrow: { display: 'inline-block', fontSize: '11px', lineHeight: '1', transition: 'transform 0.15s' },
       hint: { margin: 0, color: 'var(--dsw-alias-label-tertiary)', fontSize: '12px', lineHeight: '18px' },
       warn: { margin: 0, color: 'var(--dsw-alias-state-warning-primary, var(--dsw-alias-label-secondary))', fontSize: '12px', lineHeight: '18px' },
       row: { display: 'flex', alignItems: 'flex-start', gap: '12px', padding: '4px 0' },
@@ -163,6 +174,9 @@ window.__ModuleLoader__.load({
       var draftPair = React.useState('');
       var draft = draftPair[0];
       var setDraft = draftPair[1];
+      var installedOpenPair = React.useState(false);
+      var installedOpen = installedOpenPair[0];
+      var setInstalledOpen = installedOpenPair[1];
 
       var snap = scope.getSnapshot();
       var value = snap.value || {};
@@ -260,9 +274,19 @@ window.__ModuleLoader__.load({
         React.createElement('p', { style: s.warn }, t('warning')),
 
         React.createElement('div', { style: s.block },
-          React.createElement('h4', { style: s.blockTitle }, t('groupInstalled')),
-          React.createElement('p', { style: s.hint }, t('count', { n: inv.entries.length })),
-          renderInstalled(),
+          React.createElement('button', {
+            type: 'button', style: s.collapseToggle,
+            'aria-expanded': installedOpen,
+            title: installedOpen ? t('expandInstalled') : t('collapseInstalled'),
+            onClick: function () { setInstalledOpen(!installedOpen); },
+          },
+            React.createElement('span', {
+              style: Object.assign({}, s.collapseArrow, { transform: installedOpen ? 'rotate(90deg)' : 'none' }),
+            }, '\u25B6'),
+            t('groupInstalled'),
+          ),
+          installedOpen ? React.createElement('p', { style: s.hint }, t('count', { n: inv.entries.length })) : null,
+          installedOpen ? renderInstalled() : null,
         ),
 
         React.createElement('div', { style: s.block },
@@ -301,6 +325,11 @@ window.__ModuleLoader__.load({
         ),
 
         React.createElement('div', { style: s.status }, state.message),
+
+        React.createElement('div', { style: s.block },
+          React.createElement('h4', { style: s.blockTitle }, t('detectSection')),
+          React.createElement(DetectSection, { t: t }),
+        ),
       );
     }
 
@@ -978,19 +1007,6 @@ window.__ModuleLoader__.load({
           });
         });
       }, NS + ':settings-section');
-
-      ctx.effect(function () {
-        return ctx.slots.inject('settings.section', function () {
-          var Detect = function () { return React.createElement(DetectSection, { t: t }); };
-          return ctx.slots.register({
-            name: 'settings.section',
-            id: 'billion-context-detect',
-            order: 28,
-            label: function () { return t('tabDetect'); },
-            locale: NS,
-          }, Detect);
-        });
-      }, NS + ':detect-section');
     }
 
     exports.apply = apply;
