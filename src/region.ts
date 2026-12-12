@@ -1402,6 +1402,22 @@ function seqOfKernelRef(refs: KernelRangeView['refs'], ref: string): number | nu
 }
 
 /**
+ * Surface seq → this turn's kernel mN ref, or null when the seq has no ref on
+ * the current surface. The inverse of `seqOfKernelRef` (byRef is `mN → id`, and
+ * DSH's id IS the surface seq, possibly with a `#callId` suffix), used by the
+ * nudge range table to show direction-safe endpoints: a kernel ref pair is
+ * notational (resolveBoundaries swaps a reversed pair) whereas a bare seq pair
+ * is literal, so showing mN keeps a locally non-monotonic span from reading as
+ * a malformed `start > end` range.
+ */
+export function refOfSeq(refs: KernelRangeView['refs'], seq: number): string | null {
+  for (const [ref, id] of Object.entries(refs.byRef)) {
+    if (Number(String(id).split('#')[0]) === seq) return ref
+  }
+  return null
+}
+
+/**
  * Surface seqs the range table must never offer, in two roles: they are skipped
  * when scanning a span AND they split it, because a span that reaches across
  * one would shadow it. Sources:
@@ -1704,11 +1720,21 @@ export function buildCompressibleSeqRanges(
       }
     }
   }
-  // Oldest-first: the order is stable across turns (the oldest ranges do not
-  // move as new messages land), so the model can consume ranges front-to-back
-  // without re-ranking each nudge — matching the kernel's `oldest first` list
-  // and the host's own front-to-back compression rhythm.
-  return out.sort((a, b) => a.start - b.start)
+  // Oldest-first BY SURFACE POSITION, never by seq value: a checkpoint's seq is
+  // assigned when its block lands, so after a few compressions the surface is
+  // locally non-monotonic and a range's numeric start can be HIGHER than a
+  // newer range's. Sorting by `a.start - b.start` then renders a legitimately
+  // oldest-first table with interleaved, value-reversed spans, which tempts the
+  // model to "fix" an edge by numeric arithmetic (e.g. protected-seq + 1) and
+  // produce a span whose edges are positionally reversed. Index order is the
+  // same order `resolveSurfaceRange` and the session writer validate against.
+  const positionOf = new Map<number, number>()
+  for (let index = 0; index < nodes.length; index += 1) positionOf.set(nodes[index]!, index)
+  return out.sort(
+    (a, b) =>
+      (positionOf.get(a.start) ?? a.start) - (positionOf.get(b.start) ?? b.start) ||
+      a.start - b.start,
+  )
 }
 
 /**

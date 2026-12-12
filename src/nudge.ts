@@ -26,6 +26,7 @@ import { allLogMessages, isCheckpointNode, surfaceCoreMessages, surfaceEventsOf 
 import {
   buildCompressibleSeqRanges,
   findOpenTurn,
+  refOfSeq,
   summarySeqOfKernelBlock,
   surfaceSummary,
   type KernelRangeView,
@@ -192,6 +193,13 @@ export function rangeTable(
     renderTemplate(prompts.rangeTable.line, {
       start: range.start,
       end: range.end,
+      // Direction-safe endpoints: kernel mN refs are notational pairs (a
+      // reversed pair is auto-swapped), unlike bare seqs which are literal and
+      // can read `start > end` on a locally non-monotonic surface. Show them as
+      // the PRIMARY boundary; the seq pair stays as a human-readable hint. If a
+      // seq has no ref on this turn's map, fall back to the seq itself.
+      startRef: refOfSeq(kernelView.refs, range.start) ?? `seq ${range.start}`,
+      endRef: refOfSeq(kernelView.refs, range.end) ?? `seq ${range.end}`,
       count: range.count,
       tokens: range.tokens,
       toolPct: range.toolPct,
@@ -466,7 +474,7 @@ function adaptKernelNudgeToSeq(
  * rejection it has to re-learn from mid-batch.
  */
 const CONTENT_FORM_NOTE =
-  'Note: this tool takes the array form only — compress({ content: [{ startSeq, endSeq, summary }] }) with the surface seqs above; a plain-string content is rejected.'
+  'Note: this tool takes the array form only — compress({ content: [{ startSeq, endSeq, summary }] }); feed the mN endpoints from the table above straight into startSeq/endSeq (they are auto-mapped, direction-safe), or the listed seqs verbatim. Never derive an endpoint by numeric arithmetic. A plain-string content is rejected.'
 
 /** Insert the array-form note right before the kernel's closing tip (no tip → text unchanged). */
 function insertContentFormNote(text: string): string {
@@ -530,7 +538,7 @@ function replaceEmergencyExample(text: string): string {
   const next = rest.match(/\n\nCompressible ranges |\n\n\[No specific/)
   const end = next !== null ? start + 2 + next.index! : text.length
   return text.slice(0, start)
-    + '\n\ncompress({ content: [{ startSeq, endSeq, summary }] }) — use the seqs from the range table above.'
+    + '\n\ncompress({ content: [{ startSeq, endSeq, summary }] }) — use the mN endpoints (or listed seqs verbatim) from the range table above; never compute an endpoint numerically.'
     + text.slice(end)
 }
 

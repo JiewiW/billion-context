@@ -10889,6 +10889,12 @@ function seqOfKernelRef(refs, ref) {
   const seq = Number(String(id).split("#")[0]);
   return Number.isInteger(seq) ? seq : null;
 }
+function refOfSeq(refs, seq) {
+  for (const [ref, id] of Object.entries(refs.byRef)) {
+    if (Number(String(id).split("#")[0]) === seq) return ref;
+  }
+  return null;
+}
 function protectedSurfaceSeqs(session, preserve) {
   const nodes = session.surface.nodes;
   const protectedSeqs = /* @__PURE__ */ new Set();
@@ -11012,7 +11018,11 @@ function buildCompressibleSeqRanges(session, kernelView, opts = {}) {
       }
     }
   }
-  return out.sort((a, b) => a.start - b.start);
+  const positionOf = /* @__PURE__ */ new Map();
+  for (let index = 0; index < nodes.length; index += 1) positionOf.set(nodes[index], index);
+  return out.sort(
+    (a, b) => (positionOf.get(a.start) ?? a.start) - (positionOf.get(b.start) ?? b.start) || a.start - b.start
+  );
 }
 function surfaceSummary(session) {
   const nodes = session.surface.nodes;
@@ -11289,7 +11299,7 @@ var NUDGE_ALLOWED = {
 var RANGE_TABLE_ALLOWED = {
   header: /* @__PURE__ */ new Set(["surface"]),
   title: /* @__PURE__ */ new Set(["count"]),
-  line: /* @__PURE__ */ new Set(["start", "end", "count", "tokens", "toolPct", "textPct", "media", "composition", "source"]),
+  line: /* @__PURE__ */ new Set(["start", "end", "startRef", "endRef", "count", "tokens", "toolPct", "textPct", "media", "composition", "source"]),
   footer: /* @__PURE__ */ new Set()
 };
 var TOOLS_ALLOWED = {
@@ -11366,9 +11376,9 @@ var DEFAULT_PROMPTS = {
   },
   rangeTable: {
     header: "Surface: {surface}",
-    title: "Compressible ranges ({count}, oldest first; exact surface seqs \u2014 usable as-is):",
-    line: "  - seq {start}..{end} \u2014 {count} messages, ~{tokens} tokens [tool {toolPct}% | text {textPct}%]{media}{composition}{source}",
-    footer: "Compress with: compress({ content: [{ startSeq, endSeq, summary }] }) \u2014 content is an array: batch multiple unrelated segments in one call, each entry its own block. Keep ranges disjoint.\nSnapshot taken at nudge time: the seqs go stale once the surface moves (a later compress shadows them), so re-run acp_status for fresh refs before compressing.\nBefore you compress any row above, confirm it is truly consumed \u2014 if a span still holds live task state (where you are in the task / open TODOs, paths already ruled out, artifacts already done and where they live), carry that state into your summary or keep the span live. Compressing an in-progress span without carrying its state forces a full re-run afterward."
+    title: "Compressible ranges ({count}, oldest first; copy the mN endpoints as-is \u2014 direction-safe):",
+    line: "  - {startRef}..{endRef} (seq {start}..{end}) \u2014 {count} messages, ~{tokens} tokens [tool {toolPct}% | text {textPct}%]{media}{composition}{source}",
+    footer: 'Compress with: compress({ content: [{ startSeq: "<startRef>", endSeq: "<endRef>", summary }] }) \u2014 pass the mN endpoints VERBATIM as startSeq/endSeq; they are auto-mapped to the live surface seq and are direction-safe. Content is an array: batch multiple unrelated segments in one call, each entry its own block. Keep ranges disjoint. NEVER compute an endpoint from a seq number (e.g. protected-seq + 1): surface seqs are locally non-monotonic, so numeric arithmetic produces a reversed span.\nSnapshot taken at nudge time: the mN refs go stale once the surface moves (a later compress shadows them), so re-run acp_status for fresh refs before compressing.\nBefore you compress any row above, confirm it is truly consumed \u2014 if a span still holds live task state (where you are in the task / open TODOs, paths already ruled out, artifacts already done and where they live), carry that state into your summary or keep the span live. Compressing an in-progress span without carrying its state forces a full re-run afterward.'
   },
   tools: {
     compress: 'Replace older conversation ranges with dense summaries you write. Each message seq is a surface reference. Single range: compress({ content: [{ startSeq, endSeq, summary }] }). Batch multiple unrelated ranges in one call (each content entry becomes its own block); keep ranges disjoint. Never compress content the current step is actively using. Compress boundaries are SURFACE SEQS (acp_status Surface: row, latest nudge table) \u2014 NOT the block refs (bN, e.g. b1) that acp_status COMPRESSED BLOCKS shows, which are for decompress only. Drilldown mN refs (e.g. m00306) are ALSO accepted as startSeq/endSeq \u2014 they are auto-mapped to the live surface seq; an unknown mN (never assigned on the current surface) fails with guidance. Seq refs must come from the CURRENT surface (acp_status or the latest nudge): a span whose edges were shadowed by an earlier compress is auto-remapped to its still-live content, a fully compressed span is reported as already compressed, and invented/other-session seqs fail with guidance. Good compression moments: stage or subtask completion whose details you have fully consumed and will not re-check, strategy switches, intermediate milestones, and wrapping up failed exploration \u2014 when the details are consumed and no longer critical for the task ahead. Before compressing, ask: will I need to re-verify any detail from this range in this task? If yes, keep it live. When you write a summary, turn dead-end exploration into a conclusion (what was tried, why it failed, the next step) \u2014 not a blow-by-blow; and keep the summary the ONLY record: self-contained, so a later reader (or you, after decompress) can continue without the original. Optional verifiedReadings: string[] per content entry records acceptance readings that are already green (e.g. "t0-fastpath 8/8") \u2014 stored structurally on the compaction event so later steps need not re-run them.',
@@ -11465,6 +11475,13 @@ function rangeTable(session, kernelView, prompts = DEFAULT_RESOLVED, mediaPriceO
     (range) => renderTemplate(prompts.rangeTable.line, {
       start: range.start,
       end: range.end,
+      // Direction-safe endpoints: kernel mN refs are notational pairs (a
+      // reversed pair is auto-swapped), unlike bare seqs which are literal and
+      // can read `start > end` on a locally non-monotonic surface. Show them as
+      // the PRIMARY boundary; the seq pair stays as a human-readable hint. If a
+      // seq has no ref on this turn's map, fall back to the seq itself.
+      startRef: refOfSeq(kernelView.refs, range.start) ?? `seq ${range.start}`,
+      endRef: refOfSeq(kernelView.refs, range.end) ?? `seq ${range.end}`,
       count: range.count,
       tokens: range.tokens,
       toolPct: range.toolPct,
@@ -11574,7 +11591,7 @@ function buildNudge(agent, env, lastNudgeTurn, emergencyNudges, onEmergencyCapHi
 function buildNudgeText(nudge, emergency, session, kernelView, prompts = DEFAULT_RESOLVED, mediaPriceOf) {
   return renderNudgeFromTemplates(nudge, emergency, session, kernelView, prompts, mediaPriceOf);
 }
-var CONTENT_FORM_NOTE = "Note: this tool takes the array form only \u2014 compress({ content: [{ startSeq, endSeq, summary }] }) with the surface seqs above; a plain-string content is rejected.";
+var CONTENT_FORM_NOTE = "Note: this tool takes the array form only \u2014 compress({ content: [{ startSeq, endSeq, summary }] }); feed the mN endpoints from the table above straight into startSeq/endSeq (they are auto-mapped, direction-safe), or the listed seqs verbatim. Never derive an endpoint by numeric arithmetic. A plain-string content is rejected.";
 function renderNudgeFromTemplates(nudge, emergency, session, kernelView, prompts, mediaPriceOf) {
   const pct2 = Math.round(Math.min(nudge.contextUsage, 1) * 100);
   const frame = renderTemplate(
@@ -11781,7 +11798,10 @@ function mnRefIndex(value) {
 }
 function normalizeBlockBoundaryPair(session, rawStart, rawEnd, startSeq, endSeq) {
   const isBlockRef = (value) => /^b\d+$/.test(String(value).trim());
-  if (!isBlockRef(rawStart) || !isBlockRef(rawEnd)) return null;
+  const isMnRef = (value) => mnRefIndex(String(value).trim()) !== null;
+  if (!(isBlockRef(rawStart) && isBlockRef(rawEnd) || isMnRef(rawStart) && isMnRef(rawEnd))) {
+    return null;
+  }
   if (String(rawStart).trim() === String(rawEnd).trim()) return null;
   const nodes = session.surface.nodes;
   const startIdx = nodes.indexOf(startSeq);

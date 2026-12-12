@@ -123,8 +123,8 @@ test('M4/prompts 2b: default nudge renders through the template path (seq table,
   assert.ok(text.includes('HOW TO COMPRESS'), '0.5.2：规则段随 nudge 注入')
   assert.ok(text.endsWith('💡 Compress all ranges in one call (pass multiple content entries: `content: [{...}, {...}]`).'), 'default tip at end')
   assert.ok(!text.includes('m00150'), 'kernel ref range sample gone')
-  assert.ok(text.includes('exact surface seqs — usable as-is'), 'seq-dialect title injected')
-  assert.ok(text.includes('seq 2..2'), 'surface-seq range table injected (the first assistant row; seq 1 is a user-turn barrier)')
+  assert.ok(text.includes('copy the mN endpoints as-is — direction-safe'), 'mN endpoint title injected')
+  assert.ok(text.includes('m00002..m00002 (seq 2..2)'), 'direction-safe mN endpoints with seq hint injected (the first assistant row; seq 1 is a user-turn barrier)')
   assert.ok(text.includes('Surface: 12 nodes, seqs 1..12'), 'surface summary present')
 })
 
@@ -174,12 +174,12 @@ test('M4/prompts 4: range table snapshot (with ranges) and zero-range neutral no
   assert.equal(
     rangeTable(paged, wholeSurfaceRangeView(paged)),
     `\nSurface: 12 nodes, seqs 1..12
-Compressible ranges (3, oldest first; exact surface seqs — usable as-is):
-  - seq 2..2 — 1 messages, ~1033 tokens [tool 0% | text 100%] | src:assistant×1
-  - seq 4..4 — 1 messages, ~1033 tokens [tool 0% | text 100%] | src:assistant×1
-  - seq 6..6 — 1 messages, ~1033 tokens [tool 0% | text 100%] | src:assistant×1
-Compress with: compress({ content: [{ startSeq, endSeq, summary }] }) — content is an array: batch multiple unrelated segments in one call, each entry its own block. Keep ranges disjoint.
-Snapshot taken at nudge time: the seqs go stale once the surface moves (a later compress shadows them), so re-run acp_status for fresh refs before compressing.
+Compressible ranges (3, oldest first; copy the mN endpoints as-is — direction-safe):
+  - m00002..m00002 (seq 2..2) — 1 messages, ~1033 tokens [tool 0% | text 100%] | src:assistant×1
+  - m00004..m00004 (seq 4..4) — 1 messages, ~1033 tokens [tool 0% | text 100%] | src:assistant×1
+  - m00006..m00006 (seq 6..6) — 1 messages, ~1033 tokens [tool 0% | text 100%] | src:assistant×1
+Compress with: compress({ content: [{ startSeq: "<startRef>", endSeq: "<endRef>", summary }] }) — pass the mN endpoints VERBATIM as startSeq/endSeq; they are auto-mapped to the live surface seq and are direction-safe. Content is an array: batch multiple unrelated segments in one call, each entry its own block. Keep ranges disjoint. NEVER compute an endpoint from a seq number (e.g. protected-seq + 1): surface seqs are locally non-monotonic, so numeric arithmetic produces a reversed span.
+Snapshot taken at nudge time: the mN refs go stale once the surface moves (a later compress shadows them), so re-run acp_status for fresh refs before compressing.
 Before you compress any row above, confirm it is truly consumed — if a span still holds live task state (where you are in the task / open TODOs, paths already ruled out, artifacts already done and where they live), carry that state into your summary or keep the span live. Compressing an in-progress span without carrying its state forces a full re-run afterward.`,
   )
 })

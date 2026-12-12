@@ -109,6 +109,56 @@ export declare const compressParameters: {
 };
 /** Exported so the ref-width contract test can pin it without a 100K-message fixture. */
 export declare function mnRefIndex(value: string): number | null;
+/**
+ * Resolve a compress boundary arg to a surface seq. Accepts:
+ *  - a bare surface seq (number, "295", "295#call_00_x" — `parseSeq`);
+ *  - a drilldown mN ref ("m00306" / "m306") — reverse-mapped via the CURRENT
+ *    turn's `messageRefs.byRef` (CoreMessage.id = seq or "seq#callId" → split
+ *    on "#"). Unknown mN (never assigned on the current surface) fails with
+ *    guidance; a valid mN whose span was already compressed falls through to
+ *    the existing recover-stale / already-compressed semantics (rule 7);
+ *  - a kernel block ref ("b1") — the id `acp_status` prints per active block and
+ *    `decompress` already accepts — resolved to that block's checkpoint seq
+ *    (`summarySeqOfKernelBlock`). Naming the checkpoint node is what makes the
+ *    fold a tier 2/3 distillation: the resolver then sees the edge ON the
+ *    carrier, `blockRefForSummarySeq` hands the kernel the block ref back, and
+ *    `liveCheckpointCarriersInSpan`'s guard stands down (that guard exists to
+ *    refuse a PLAIN seq range swallowing a live carrier). Before this, the
+ *    reject note's own advice — "distill it with the block ids" — led to
+ *    `invalid seq "b1"`, i.e. the tool told the model to make a call no parser
+ *    accepted. A block id that is not an ACTIVE block (superseded, or never
+ *    existed) fails with guidance.
+ * `byRef` MUST come from `turn.state.messageRefs` (after `processTurn`), not
+ * the persisted store state: acp_status's turn is never persisted, so mN refs
+ * shown in a drilldown (including refs for messages that arrived since the
+ * last nudge/compress) only exist on the current turn's ref map — a lookup
+ * against the stored state would report a false "unknown mN" and dead-loop
+ * the model between acp_status and compress.
+ */
+/**
+ * Re-order a block-ref boundary pair whose two checkpoints sit in the OPPOSITE
+ * order on the surface, or return null when no re-ordering applies.
+ *
+ * A checkpoint's seq is assigned when its block LANDS, not when the position it
+ * occupies was first used: after a couple of compressions the surface is locally
+ * non-monotonic, so `b1..b2` can name seqs 795→799 that occupy positions 17→16.
+ * Both this host (`resolveSurfaceRange`) and the released session writer
+ * (`surface replace: start seq … is after end seq …`) validate the span
+ * POSITIONALLY, so such a pair is unreachable as named — yet "these two blocks,
+ * in surface order" is exactly what the model meant and IS reachable.
+ *
+ * Only NOTATIONAL ref pairs are re-ordered: a BLOCK ref pair (bN) and an mN
+ * ref pair. Both name a *span* by snapshot refs, not literal nodes — the kernel
+ * itself swaps a reversed mN pair (`resolveBoundaries` · `orderedRefPair`), so
+ * the host must do the same or a direction-safe pair from acp_status/nudge
+ * fails here with `reversed range`. A plain numeric-seq pair remains literal:
+ * the model naming literal nodes positionally backwards is a real mistake and
+ * must keep failing.
+ */
+export declare function normalizeBlockBoundaryPair(session: Session, rawStart: number | string, rawEnd: number | string, startSeq: number, endSeq: number): {
+    start: number;
+    end: number;
+} | null;
 interface CompressArgs {
     /** Tolerated wrapped-arguments form (model-generated double-nesting). */
     arguments?: string | {

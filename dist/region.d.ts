@@ -449,6 +449,16 @@ export interface KernelRangeView {
  */
 export declare function liveRefOf(byRaw: Readonly<Record<string, string>>, key: string): string | undefined;
 /**
+ * Surface seq → this turn's kernel mN ref, or null when the seq has no ref on
+ * the current surface. The inverse of `seqOfKernelRef` (byRef is `mN → id`, and
+ * DSH's id IS the surface seq, possibly with a `#callId` suffix), used by the
+ * nudge range table to show direction-safe endpoints: a kernel ref pair is
+ * notational (resolveBoundaries swaps a reversed pair) whereas a bare seq pair
+ * is literal, so showing mN keeps a locally non-monotonic span from reading as
+ * a malformed `start > end` range.
+ */
+export declare function refOfSeq(refs: KernelRangeView['refs'], seq: number): string | null;
+/**
  * Compressible spans in the DSH seq dialect, for the nudge range table.
  *
  * The GEOMETRY — which messages group into one compressible span — comes from

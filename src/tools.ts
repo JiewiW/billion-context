@@ -252,10 +252,15 @@ export function mnRefIndex(value: string): number | null {
  * POSITIONALLY, so such a pair is unreachable as named — yet "these two blocks,
  * in surface order" is exactly what the model meant and IS reachable.
  *
- * Only a BLOCK-REF pair is re-ordered: a plain seq/mN range is the model naming
- * literal nodes, where a reversal is a real mistake and must keep failing.
+ * Only NOTATIONAL ref pairs are re-ordered: a BLOCK ref pair (bN) and an mN
+ * ref pair. Both name a *span* by snapshot refs, not literal nodes — the kernel
+ * itself swaps a reversed mN pair (`resolveBoundaries` · `orderedRefPair`), so
+ * the host must do the same or a direction-safe pair from acp_status/nudge
+ * fails here with `reversed range`. A plain numeric-seq pair remains literal:
+ * the model naming literal nodes positionally backwards is a real mistake and
+ * must keep failing.
  */
-function normalizeBlockBoundaryPair(
+export function normalizeBlockBoundaryPair(
   session: Session,
   rawStart: number | string,
   rawEnd: number | string,
@@ -263,7 +268,10 @@ function normalizeBlockBoundaryPair(
   endSeq: number,
 ): { start: number; end: number } | null {
   const isBlockRef = (value: number | string): boolean => /^b\d+$/.test(String(value).trim())
-  if (!isBlockRef(rawStart) || !isBlockRef(rawEnd)) return null
+  const isMnRef = (value: number | string): boolean => mnRefIndex(String(value).trim()) !== null
+  if (!((isBlockRef(rawStart) && isBlockRef(rawEnd)) || (isMnRef(rawStart) && isMnRef(rawEnd)))) {
+    return null
+  }
   if (String(rawStart).trim() === String(rawEnd).trim()) return null
   const nodes = session.surface.nodes
   const startIdx = nodes.indexOf(startSeq as never)

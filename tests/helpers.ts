@@ -149,8 +149,16 @@ export function wholeSurfaceRangeView(
   const first = nodes[0]
   const last = nodes[nodes.length - 1]
   if (first === undefined || last === undefined) return { ranges: [], refs: { byRef: {} } }
+  // Full ref map: the kernel assigns one mN per projected surface message, which
+  // is what the real turn state carries. The nudge range table now renders mN
+  // endpoints from this map, so helper sessions must expose the same density or
+  // the table would fall back to bare seqs.
+  const byRef: Record<string, string> = {}
+  nodes.forEach((seq, index) => {
+    byRef[`m${String(index + 1).padStart(5, '0')}`] = String(seq)
+  })
   return {
-    ranges: [{ startRef: 'm00001', endRef: 'm00002' }],
-    refs: { byRef: { m00001: String(first), m00002: String(last) } },
+    ranges: [{ startRef: 'm00001', endRef: `m${String(nodes.length).padStart(5, '0')}` }],
+    refs: { byRef },
   }
 }

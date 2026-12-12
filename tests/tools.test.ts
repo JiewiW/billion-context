@@ -7,7 +7,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { Session } from '@deepseek-ai/dsh-session'
 import { createAssistantMessage } from '@deepseek-ai/dsh-llm'
 import { AcpStateStore } from '../src/state.ts'
-import { edgeRefForSeq, makeTools, mnRefIndex, type ToolEnvironment } from '../src/tools.ts'
+import { edgeRefForSeq, makeTools, mnRefIndex, normalizeBlockBoundaryPair, type ToolEnvironment } from '../src/tools.ts'
 import { blockRegistry, rebuildBlockLedger, sliceDecompressPage, DEFAULT_DECOMPRESS_PAGE, DEFAULT_DECOMPRESS_PAGE_CHARS } from '../src/region.ts'
 import { rangeTable } from '../src/nudge.ts'
 import { SUMMARY_FRAME_PREFIX } from '../src/messages.ts'
@@ -768,4 +768,27 @@ test('M3/C-audit: ignored top-level arguments are refused instead of silently dr
   assert.match((wrapped as { text: string }).text, /Compressed/)
   const block = rebuildBlockLedger(session.snapshotEvents())[0]
   assert.equal(block?.topic, 'wrapped call', 'the topic survives the wrapped form')
+})
+
+test('M3/direction-safe mN endpoints: mN pair is positionally normalised, bare seq pair is not', () => {
+  const session = buildTextSession(8)
+  const nodes = session.surface.nodes
+  assert.ok(nodes.length >= 4)
+  const early = nodes[1]!
+  const late = nodes[4]!
+
+  // An mN pair naming the same two nodes in reverse positional order is
+  // NOTATIONAL (kernel resolveBoundaries swaps it): the host must swap too.
+  const swapped = normalizeBlockBoundaryPair(session, 'm00005', 'm00002', late, early)
+  assert.deepEqual(swapped, { start: early, end: late })
+
+  // In positional order there is nothing to normalise.
+  assert.equal(normalizeBlockBoundaryPair(session, 'm00002', 'm00005', early, late), null)
+
+  // A bare numeric-seq pair naming literal nodes backwards is a REAL mistake:
+  // it must NOT be silently swapped (only ref pairs are notational).
+  assert.equal(normalizeBlockBoundaryPair(session, late, early, late, early), null)
+
+  // Same ref twice is not a pair at all.
+  assert.equal(normalizeBlockBoundaryPair(session, 'm00002', 'm00002', early, early), null)
 })
