@@ -10157,6 +10157,8 @@ function provenanceOfEvent(event, text) {
   const kind = source?.kind;
   if (typeof kind === "string" && REAL_CONTENT_KINDS.has(kind)) return "host-content";
   if (typeof kind === "string" && AUDITED_RELAY_KINDS.has(kind)) return "relay";
+  const formTag = formTagOf(source);
+  if (formTag === "all" || formTag === "latest" || operatorForced(source)) return "host-content";
   if (isMaterialUserText(text)) return "user-material";
   return "user-turn";
 }
@@ -10627,7 +10629,7 @@ function hideSurfaceSeqs(session, seqs, text, priceEvent = hostPriceEvent) {
     // V4 producer kind (issue #163): DSH ≥0.1.7's V4 admission rejects the
     // legacy wrapper `{ kind: 'plugin', plugin: … }`; `plugin:<name>` is what
     // the host's own V3→V4 migration emits and is accepted by 0.1.5 too.
-    source: { kind: "plugin:billion-context" }
+    source: { kind: "plugin:billion-context", plugin: "billion-context", form: "all" }
   }), {
     surfaceOp: { op: "replace", startSeq: start, endSeq: end },
     sourceEventSeqs: [...seqs]
@@ -13362,7 +13364,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
           // disposable — the next step rebuilds it. Declaring `all` keeps our
           // own producer inside the three-tag contract instead of inventing a
           // private vocabulary the classifier would have to treat as protected.
-          source: { kind: "plugin:billion-context", form: "all" }
+          source: { kind: "plugin:billion-context", plugin: "billion-context", form: "all" }
         })]
       };
     });
@@ -13387,7 +13389,9 @@ var AcpCompactionEngine = class extends CompactionEngine {
         kind: "enter",
         messages: [...decision.messages, createUserMessage3({
           content: [{ type: "text", text }],
-          source: { kind: "plugin:billion-context" }
+          // 环境帧是状态快照：最新一条必须留在当前回合，旧回合的已被新快照覆盖，
+          // 声明 latest 才能让投影层与内核原文保护都把它当可折叠内容。
+          source: { kind: "plugin:billion-context", plugin: "billion-context", form: "latest" }
         })]
       };
     });

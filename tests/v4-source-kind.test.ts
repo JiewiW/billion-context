@@ -163,7 +163,14 @@ test('the prune tombstone persists with the V4 producer kind', () => {
   )
   assert.equal(tombstones.length, 1, 'one prune-note row was written')
   for (const tombstone of tombstones) {
-    assert.deepEqual((tombstone.data as { source?: unknown }).source, { kind: 'plugin:billion-context' })
+    assert.deepEqual((tombstone.data as { source?: unknown }).source, {
+      kind: 'plugin:billion-context',
+      plugin: 'billion-context',
+      // Self-compliance (docs/form-spec.md): the tombstone is a one-shot
+      // notice, so its copies are disposable; declaring it keeps the row
+      // inside the three-tag contract instead of a private vocabulary.
+      form: 'all',
+    })
     assert.equal(classifySurfaceEvent(tombstone), 'metadata')
     assert.equal(isRealUserTurn(tombstone), false)
   }

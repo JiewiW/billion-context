@@ -912,7 +912,7 @@ export function hideSurfaceSeqs(
     // V4 producer kind (issue #163): DSH ≥0.1.7's V4 admission rejects the
     // legacy wrapper `{ kind: 'plugin', plugin: … }`; `plugin:<name>` is what
     // the host's own V3→V4 migration emits and is accepted by 0.1.5 too.
-    source: { kind: 'plugin:billion-context' },
+    source: { kind: 'plugin:billion-context', plugin: 'billion-context', form: 'all' },
   }), {
     surfaceOp: { op: 'replace', startSeq: start as SurfaceSeq, endSeq: end as SurfaceSeq },
     sourceEventSeqs: [...seqs] as SurfaceSeq[],
@@ -1218,8 +1218,11 @@ export function newestFormLatestSeqsOf(session: Session): Set<number> {
  * the surface — one definition of "current" — `newestInstructionSeqsOf`) PLUS
  * the newest visible REAL user turn (`isRealUserTurn` reverse scan over
  * `session.surface.nodes`, issue #196): a wide or miscalculated model span
- * must never shadow the active question, while OLDER user turns stay
- * compressible once superseded by a newer one. `buildCompressibleSeqRanges`
+ * must never shadow the active question. This guard only covers the NEWEST
+ * turn; EVERY real user message is permanently non-compressible because the
+ * kernel keeps all `user-turn`-provenance messages verbatim with no window
+ * (`collectUserVerbatimIds`), so a range covering an older user turn is still
+ * refused by the kernel. `buildCompressibleSeqRanges`
  * never OFFERS them, and both compress entry points (`handleCompress` in
  * src/tools.ts, `/acp-prune compress` in src/commands.ts) probe the RESOLVED
  * span against this set and HARD-REJECT a covering range before the kernel

@@ -136,7 +136,8 @@ function compressText(env: ToolEnvironment, agent: Agent, args: string[]): strin
   // comes back at all (resend keyed on the catalog digest, issue #185); for the
   // active user turn the question itself would vanish from the surface.
   // Explicit intent does not override that arithmetic; older copies of the same
-  // channel and superseded user turns stay compressible.
+  // channel stay compressible, while every real user message stays verbatim
+  // (the kernel protects all `user-turn` rows with no window).
   // Probe the span that will ACTUALLY be shadowed — the positional slice the
   // transaction prices and `assertProvenance` verifies — never a numeric
   // `start <= seq <= end` interval: the surface is locally non-monotonic after

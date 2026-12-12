@@ -1,6 +1,6 @@
 {
   "name": "billion-context",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Active Context Pruning (ACP) for the DeepSeek Harness — model-driven context management as a CompactionEngine backend.",
   "keywords": [
     "deepseek",
@@ -32,7 +32,8 @@
     "cordis.patch.yml",
     "README.md",
     "README.en.md",
-    "LICENSE"
+    "LICENSE",
+    "scripts/compressibility-core.cjs"
   ],
   "sideEffects": false,
   "dsh": {

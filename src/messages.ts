@@ -1482,12 +1482,18 @@ export function provenanceOfEvent(event: SessionEvent, text: string): MessagePro
   if (surfaceClass === 'metadata') return 'engine-metadata'
   // `real`：可能是用户本人、宿主内容通道、子代理转述，或用户贴的材料。
   if (event.type !== 'user/message') return 'user-turn' // assistant / tool 不投影成 user
-  const source = (event.data as { source?: { kind?: string; plugin?: string } }).source
+  const source = (event.data as { source?: { kind?: string; plugin?: string; form?: string } }).source
   const plugin = sourcePluginOf(source)
   if (plugin !== undefined && REAL_CONTENT_PLUGINS.has(plugin)) return 'host-content'
   const kind = source?.kind
   if (typeof kind === 'string' && REAL_CONTENT_KINDS.has(kind)) return 'host-content'
   if (typeof kind === 'string' && AUDITED_RELAY_KINDS.has(kind)) return 'relay'
+  // form 声明门必须同时投影到 provenance：`classifySurfaceEventRaw` 已经把
+  // form=all/latest（以及白名单强制）判为 `real`，若这里仍落到 `user-turn`，
+  // 内核 `collectUserVerbatimIds` 会把范围表刚 offer 过的帧当"用户原话"硬拒
+  // （表现为 compress 提示可压、提交却被拒）。
+  const formTag = formTagOf(source)
+  if (formTag === 'all' || formTag === 'latest' || operatorForced(source)) return 'host-content'
   // 走到这里就已经是用户在说话了：`isRealUserTurn` 的剩余条件与上面三行逐条
   // 相同，这里不重复调用它 —— 那个公开函数走 `classifySurfaceEvent`（会触发
   // 插桩写盘），而投影路径每轮都跑，插桩只能由 `traceSessionEvents` 扫一遍。

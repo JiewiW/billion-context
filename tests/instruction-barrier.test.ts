@@ -458,7 +458,7 @@ test('PR: guardedSurfaceSeqsOf guards the newest real user turn', () => {
 
   const guarded = guardedSurfaceSeqsOf(session)
   assert.ok(guarded.has(3), 'the newest real user turn (seq 3) is guarded')
-  assert.ok(!guarded.has(1), 'older user turns (seq 1) stay compressible')
+  assert.ok(!guarded.has(1), 'older user turns are not guard-stage rejects (the kernel verbatim gate still refuses every real user message)')
 })
 
 test('PR #196: the rejection note distinguishes user-turn hits from instruction-row hits', () => {

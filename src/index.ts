@@ -1003,7 +1003,7 @@ export class AcpCompactionEngine extends CompactionEngine {
           // disposable — the next step rebuilds it. Declaring `all` keeps our
           // own producer inside the three-tag contract instead of inventing a
           // private vocabulary the classifier would have to treat as protected.
-          source: { kind: 'plugin:billion-context', form: 'all' },
+          source: { kind: 'plugin:billion-context', plugin: 'billion-context', form: 'all' },
         })],
       }
     })
@@ -1075,7 +1075,9 @@ export class AcpCompactionEngine extends CompactionEngine {
         kind: 'enter',
         messages: [...decision.messages, createUserMessage({
           content: [{ type: 'text', text }],
-          source: { kind: 'plugin:billion-context' },
+          // 环境帧是状态快照：最新一条必须留在当前回合，旧回合的已被新快照覆盖，
+          // 声明 latest 才能让投影层与内核原文保护都把它当可折叠内容。
+          source: { kind: 'plugin:billion-context', plugin: 'billion-context', form: 'latest' },
         })],
       }
     })

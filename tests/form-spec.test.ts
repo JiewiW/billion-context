@@ -27,23 +27,38 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { Context } from '@deepseek-ai/cordis'
 import { Session } from '@deepseek-ai/dsh-session'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import type { Agent, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { createCore } from 'acp-kernel'
 import {
   classifySurfaceEvent,
   forcedCompressPluginsOf,
   formFamilyKeyOf,
   formTagOf,
   isRealUserTurn,
+  provenanceOfEvent,
   setForcedCompressPlugins,
 } from '../src/messages.ts'
+import { AcpStateStore } from '../src/state.ts'
+import { makeTools, type ToolEnvironment } from '../src/tools.ts'
 import {
   buildCompressibleSeqRanges,
   guardedSurfaceSeqsOf,
   newestFormLatestSeqsOf,
 } from '../src/region.ts'
 import { sessionEventsOf } from '../src/session-events.ts'
-import { appendTurn, buildTextSession, longText, wholeSurfaceRangeView } from './helpers.ts'
+import {
+  appendAssistant,
+  appendToolCall,
+  appendToolResult,
+  appendTurn,
+  appendUser,
+  buildTextSession,
+  longText,
+  wholeSurfaceRangeView,
+} from './helpers.ts'
 
 /** A row shape a third-party plugin would produce after adopting the spec. */
 function pluginRow(plugin: string, form: unknown, text: string) {
@@ -475,4 +490,73 @@ test('whitelist: kind "user" is never whitelistable (it is not a producer channe
   } finally {
     setForcedCompressPlugins([])
   }
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Projection door — a form tag must reach `provenanceOfEvent`, not only
+// `classifySurfaceEvent`. Regression (session 25ec75d3, 2026-12-12): the
+// classifier called `form: 'all'` foldable and the range table offered the
+// span, but the projection still tagged the same rows `user-turn`, so the
+// kernel's verbatim gate refused exactly what the engine had offered
+// ("Cannot compress user message(s) … they are the user's own words").
+// Asserting the classifier alone (as the tests above did) cannot see this.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function foldEnv(): ToolEnvironment {
+  return {
+    kernel: createCore(),
+    store: new AcpStateStore(),
+    modelContextLimit: 200000,
+    userVerbatimKeep: 1,
+    compressCallIdsToHide: new Set(),
+    coreOverrides: { compress: { minCompressRange: 10 } },
+  }
+}
+
+function fakeCompressExec(session: Session): ToolRunContext {
+  const agent = {
+    id: session.id,
+    session,
+    options: { provider: 'test-provider', model: 'test-model' },
+    ctx: new Context(),
+  } as unknown as Agent
+  return {
+    callId: 'call-acp',
+    name: 'compress',
+    arguments: {},
+    signal: new AbortController().signal,
+    agent,
+  } as unknown as ToolRunContext
+}
+
+test('projection: form=all rows reach the kernel as foldable content', async () => {
+  const session = Session.create('form-projection-fold')
+  appendTurn(session, 1)
+  appendUser(session, 'start the investigation') // seq 2 — real user, never folded
+  appendToolCall(session, 'inspect a', 'c0') // seq 3
+  appendToolResult(session, longText('r0', 1), 'c0') // seq 4
+  // The producer-adopted shape; prose text (not material) so a projection that
+  // ignores `form` would land on `user-turn` and be refused by the kernel.
+  const frameText = '步骤轨迹提醒：请为这批工作补一条 subtodo 记录。'
+  appendPluginRow(session, 'dsh-subtodo-trace', 'all', frameText) // seq 5
+  appendToolCall(session, 'inspect b', 'c1') // seq 6
+  appendToolResult(session, longText('r1', 2), 'c1') // seq 7
+  appendAssistant(session, longText('a1', 3), 1, 2) // seq 8
+  appendTurn(session, 2) // seq 9
+  appendUser(session, 'continue') // seq 10
+  appendAssistant(session, 'done', 2, 1) // seq 11
+
+  const frameEvent = sessionEventsOf(session).find((event) => event.seq === 4)
+  assert.ok(frameEvent && frameEvent.type === 'user/message')
+  assert.equal(classifySurfaceEvent(frameEvent), 'real', 'precondition: classifier already foldable')
+  assert.equal(provenanceOfEvent(frameEvent, frameText), 'host-content', 'form must reach provenance')
+
+  const compress = makeTools(foldEnv()).find((definition) => definition.name === 'compress')
+  assert.ok(compress, 'compress registered')
+  const result = await compress.execute({
+    content: [{ startSeq: 2, endSeq: 7, summary: 'Folded the two inspections. ' + 'z'.repeat(80) }],
+  } as never, fakeCompressExec(session))
+  const text = (result as { text: string }).text
+  assert.match(text, /Compressed 1 block/, 'the offered span must land, not be refused')
+  assert.doesNotMatch(text, /Cannot compress user message/, 'a form=all frame is not user-verbatim')
 })
