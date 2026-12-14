@@ -8,7 +8,7 @@
 > The codebase began as a fork of `ranxianglei/billion-context`. The compression core [acp-kernel](https://github.com/ranxianglei/acp-kernel) is vendored verbatim under `kernel/` (MIT, see [NOTICE](NOTICE)); the DSH adapter is original work maintained here.
 
 > **⚠️ Beta notice — not for production use**
-> This project (**v0.9.0**) is a work-in-progress beta. The [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) itself is also in **public beta**. **Do not use either in engineering / production environments** — expect breaking changes and rough edges.
+> This project (**v0.9.1**) is a work-in-progress beta. The [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) itself is also in **public beta**. **Do not use either in engineering / production environments** — expect breaking changes and rough edges.
 
 <p align="center">
 <strong>Built with gratitude on top of these projects</strong> — please give them a ⭐:
