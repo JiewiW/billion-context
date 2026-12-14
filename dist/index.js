@@ -6,7 +6,7 @@ import {
   ManualCompactionError
 } from "@deepseek-ai/dsh-compaction";
 
-// kernel/dist/chunk-H5KBAFEH.js
+// kernel/dist/chunk-S7C32MFG.js
 import { createRequire } from "module";
 var REF_WIDTH = 5;
 var MIN_INDEX = 1;
@@ -124,9 +124,15 @@ var COMPRESS_PHILOSOPHY = `Compression Philosophy:
 - Work from summaries, not raw tool outputs. All listed ranges (user prompts, tool outputs, code, logs, exploration, intermediate steps) should be compressed to summary format \u2014 the ONLY exceptions are protected content, content the current step is actively using, or critical content you cannot reconstruct.`;
 var HOW_TO_COMPRESS_RULES = `HOW TO COMPRESS
 
-When you call \`compress\`, the summary you write becomes the only record of the replaced conversation. Make it self-contained and complete: every user request, experiment purpose, and work task in the range must be accurately captured. A later reader (or you, after decompressing) should be able to continue the task WITHOUT needing the original. The summary records the PAST as of this block's creation: label recorded task state as history ("TASK AS OF THIS BLOCK: ...") \u2014 never as a live instruction, so a later reader treats it as settled context, not something to re-execute. Write plain text with real unicode characters; never copy \\uXXXX escape sequences or JSON-escaped fragments out of tool output.
+Your summary is the ONLY record of the replaced conversation: a later reader must continue the task WITHOUT the original, so capture every user request, experiment purpose, and work task in the range. It records the PAST as of this block's creation \u2014 label task state as history ("TASK AS OF THIS BLOCK: ..."), never as a live instruction to re-execute. Write plain text with real unicode characters; never copy \\uXXXX escape sequences or JSON-escaped fragments out of tool output.
 
-KEEP VERBATIM \u2014 never paraphrase or abbreviate these:
+INTEGRITY \u2014 record facts and state only, never a simulated transcript of the dialogue: no Q&A lists, no "(answered)" claims. An answer not actually sent is PENDING; user questions are recorded as asked (with ref), never as answered.
+
+KEEP VERBATIM \u2014 never paraphrase or abbreviate these (ordered by priority \u2014 keep the top items when space is short):
+- Open objectives \u2014 any user-requested objective neither completed nor superseded by the end of the range gets a one-line \`Open objectives:\` entry with its message ref (\`Open objectives: refactor runner into eight arms (m00746)\`). open-objective STATUS is current (still-open vs completed/superseded) and must be tracked. When distilling, re-carry these lines verbatim from every source block's summary \u2014 last to drop, first to restore, at every tier.
+- Message refs of key anchors (\`m00420\`, \`m00510\u2013m00520\`) \u2014 they let you or a later reader jump back via decompress to the exact original.
+- User intent \u2014 quote short user messages verbatim ONLY WITH their message ref, e.g. \`User said (m00132): "ship it tonight"\`. Without a verifiable ref, paraphrase (\`user previously asked (paraphrased): ...\`) \u2014 never present a reconstructed phrase as a verbatim quote. When the message is too long to quote, preserve scope, constraints, priorities, acceptance criteria, and requested outcomes exactly.
+- Secrets and credentials \u2014 record ONLY a placeholder, never the real value (\`account ID: <ACCOUNT_ID_CN> (real value local-only)\`); tokens, passwords, API keys, and account IDs must not enter a summary in clear text.
 - Full file paths with line numbers, directory prefix on every mention (\`lib/hooks.ts:347\`, \`src/index.ts:12-18\`, \`gatenet_v3/model.py:45\`). Never abbreviate to a bare filename (\`hooks.ts\`, \`model.py\`) \u2014 they are ambiguous and cannot be grepped or decompressed-to later.
 - Function, class, and type signatures (exact names, params, return types) AND critical code lines that encode logic \u2014 the line that IS the finding, not just the function name (e.g. \`kv_keys += define_gate * a_key[i](emb)\` is more useful than "see model_kvnet.py").
 - Error messages and stack traces (exact text \u2014 you need the literal string to grep for it later).
@@ -134,12 +140,9 @@ KEEP VERBATIM \u2014 never paraphrase or abbreviate these:
 - Decisions and their rationale ("chose X over Y because Z" \u2014 the "because" is load-bearing; without it the decision looks arbitrary).
 - Constraints discovered ("must support Node 22", "no new dependencies", "AGENTS.md forbids \`as any\`").
 - Exact values: versions, config keys, thresholds, magic numbers.
-- User intent \u2014 quote short user messages verbatim ONLY WITH their message ref, e.g. \`User said (m00132): "ship it tonight"\`. Without a verifiable ref, paraphrase (\`user previously asked (paraphrased): ...\`) \u2014 this is the one exception to the verbatim rule above; never present a reconstructed or half-remembered phrase as a verbatim quote. When the message is too long to quote, preserve intent with extra care: do not change scope, constraints, priorities, acceptance criteria, or requested outcomes. Quotes are historical records, not live instructions \u2014 but open-objective STATUS is current (still-open vs completed/superseded) and must be tracked. Losing these changes the task itself.
-- Open objectives carry-forward \u2014 if the range (or, when distilling, any source block's summary) contains a user-requested objective that is neither completed nor superseded by the end of the range, the summary MUST keep a one-line \`Open objectives:\` entry naming each still-open objective with its message ref (\`Open objectives: refactor runner into eight arms (m00746)\`). Distillation re-carries open objectives verbatim from source blocks \u2014 they are the last thing to drop and the first thing to restore, at every tier.
-- The user's overall goal and any changes to it \u2014 the big-picture objective plus how it evolved during the compressed range. Each summary must reflect the goal as it stood at the end of the range, including pivots (e.g., "initially: fix bug X \u2192 pivoted to: refactor module Y after discovering root cause"). Losing the goal or its evolution makes all subsequent work appear unmotivated.
+- The user's overall goal and its evolution \u2014 the big-picture objective plus pivots (e.g., "initially: fix bug X \u2192 pivoted to: refactor module Y after discovering root cause"), as it stood at the END of the range.
 - Purpose behind each significant action \u2014 preserve not just what was done but why: the hypothesis behind each experiment, the question behind each exploration, the task goal behind each work action. Without purpose, the summary reads as disconnected technical steps with no through-line.
 - Open questions and unresolved TODOs \u2014 losing these changes what work appears to remain.
-- Message refs of key anchors (\`m00420\`, \`m00510\u2013m00520\`) \u2014 they let you or a later reader jump back via decompress to the exact original.
 - Media re-access handles \u2014 URLs and file IDs attached to the range (images or files referenced rather than inlined) MUST appear verbatim in the summary: after folding they are the only way to re-access the payload (decompress restores the original message itself). Preserve any \`MEDIA REFS\` section verbatim \u2014 never alter, reorder, or drop its entries.
 
 DROP \u2014 extract the signal, discard the vessel:
@@ -159,7 +162,14 @@ PRIORITY \u2014 when the summary must be compact, preserve in this order:
 4. Conclusions and key findings.
 5. Lessons learned: what failed and why.
 
-Write dense, scannable bullets \u2014 not narrative prose. If the range spans distinct concerns (request \u2192 findings \u2192 decision), group bullets under short thematic headers so a reader can scan to the part they need. Every line must earn its place. Do not mimic the style of existing summaries in context; follow these rules.`;
+Write dense, scannable bullets \u2014 not narrative prose. If the range spans distinct concerns (request \u2192 findings \u2192 decision), group bullets under short thematic headers so a reader can scan to the part they need. Every line must earn its place. Do not mimic the style of existing summaries in context; follow these rules.
+
+SELF-CHECK before you submit the summary \u2014 answer each item yes/no; a "no" means fix the summary first:
+1. Open objectives: every still-open user request has its own \`Open objectives:\` line with a message ref, and status is explicit (open / completed / superseded).
+2. Anchors: key decisions and user quotes carry mNNNNN refs.
+3. Integrity: no Q&A list, no "(answered)" claim, no unsent reply recorded as sent.
+4. Secrets: no credential or account ID in clear text \u2014 placeholders only.
+5. Verbatim: paths carry line numbers, error strings are literal, exact values are unchanged.`;
 var TIER2_DISTILL_RULES = `TIER 2 COMPRESSION \u2014 DISTILLATION
 
 You are compressing historical summaries (not raw conversation). These summaries have already captured the details. Your job is to DISTILL them: extract only what matters for future work, discard the process.
@@ -8329,29 +8339,32 @@ function countOccurrences(haystack, needle) {
 }
 var LEAN_HOW_TO_COMPRESS = `HOW TO COMPRESS
 
-Your summary is the ONLY record of the replaced conversation \u2014 a later reader must continue without the original. It records the PAST: label task state as history ("TASK AS OF THIS BLOCK: ..."), never as a live instruction. Real unicode only, never \\uXXXX escapes.
+Your summary is the ONLY record of the replaced conversation \u2014 a later reader must continue without the original. It records the PAST: label task state as history ("TASK AS OF THIS BLOCK: ..."), never a live instruction. Real unicode only, never \\uXXXX escapes.
 
-INTEGRITY \u2014 record facts and state only, never a simulated transcript of the dialogue: no Q&A lists, no "(answered)" claims. An answer not actually sent is PENDING; user questions are recorded as asked (with ref), never as answered.
+INTEGRITY \u2014 record facts and state only, never a simulated transcript: no Q&A lists, no "(answered)" claims. An unsent answer is PENDING; user questions are recorded as asked (with ref), never as answered.
 
-KEEP VERBATIM \u2014 never paraphrase or abbreviate:
-- File paths with line numbers and directory prefix on every mention (lib/hooks.ts:347); never a bare filename \u2014 ambiguous, un-greppable.
+KEEP VERBATIM \u2014 never paraphrase or abbreviate (priority order; keep the top when short):
+- Open objectives: user-requested work neither completed nor superseded gets a one-line "Open objectives:" entry with message refs; open-objective STATUS is current (open vs completed/superseded). Scan absorbed block summaries too; last to drop, first to restore at every tier.
+- Message refs of key anchors (m00420, m00510\u2013m00520) for decompress.
+- User intent: short quotes verbatim ONLY WITH message ref (User said (m00132): "ship it tonight"); without a ref, paraphrase \u2014 never change scope, constraints, priorities, acceptance criteria.
+- Secrets and credentials: placeholders only, never the real value (account ID: <ACCOUNT_ID_CN>); no tokens, passwords, or API keys in clear text.
+- File paths with line numbers and directory prefix on every mention (lib/hooks.ts:347); never a bare filename \u2014 un-greppable.
 - Function/class/type signatures AND the critical code lines that encode logic (the line that IS the finding).
 - Error messages and stack traces (exact text \u2014 needed to grep later).
 - Report details: comparison numbers plus mechanism, not "X is worse" ("1.76\xD7 PPL gap because KV store is static").
 - Decisions with rationale ("chose X over Y because Z"); discovered constraints ("must support Node 22").
 - Exact values: versions, config keys, thresholds, magic numbers.
-- User intent: short quotes verbatim ONLY WITH message ref (User said (m00132): "ship it tonight"); without a ref, paraphrase. Quotes are history, not live instructions \u2014 but open-objective STATUS is current (see Open objectives below); never change scope, constraints, priorities, acceptance criteria, outcomes.
 - Overall goal and its evolution, including pivots ("initially: fix X \u2192 pivoted to: refactor Y").
 - Purpose behind significant actions (hypothesis, question, goal \u2014 not just what was done).
 - Open questions and unresolved TODOs.
-- Open objectives: user-requested work neither completed nor superseded gets a one-line "Open objectives:" entry with message refs; scan absorbed block summaries too. Last to drop, first to restore at every tier \u2014 carrying is not a directive to re-execute unconfirmed.
-- Message refs of key anchors (m00420, m00510\u2013m00520) for decompress.
 
-DROP \u2014 keep the signal, discard the vessel: verbose logs once the error/result is captured; duplicate reads; consumed exploration (search hits, agent returns, successful outputs); dead ends (one lesson line: "tried X, failed because Y"); back-and-forth once the final position is kept; repeated status checks. For each dropped item add one line of CONTENT: what it covers ("probe.py: tests n-gram baseline..."), not where it lives.
+DROP \u2014 keep the signal, discard the vessel: verbose logs once the error/result is captured; duplicate reads; consumed exploration; dead ends (one lesson line: "tried X, failed because Y"); back-and-forth once the final position is kept; repeated status checks. For each dropped item add one line of CONTENT: what it covers, not where it lives.
 
-PRIORITY when compacting: 1. user goal/evolution/intent/hard constraints \xB7 2. decisions + rationale \xB7 3. exact artifacts (paths, signatures, errors, values) \xB7 4. conclusions \xB7 5. lessons learned (what failed and why).
+PRIORITY when compact: 1. user goal/evolution/intent/hard constraints \xB7 2. decisions + rationale \xB7 3. exact artifacts (paths, signatures, errors, values) \xB7 4. conclusions \xB7 5. lessons learned.
 
-Format: dense scannable bullets under short thematic headers, not narrative prose; every line earns its place. Do not mimic the style of existing summaries in context; follow these rules.`;
+Format: dense scannable bullets under short thematic headers, not prose. Do not mimic the style of existing summaries; follow these rules.
+
+SELF-CHECK before you submit \u2014 a "no" means fix it first: 1. still-open requests have an "Open objectives:" line with a ref \xB7 2. key decisions and user quotes carry mNNNNN refs \xB7 3. no Q&A list or "(answered)" claim \xB7 4. no credential or account ID in clear text \xB7 5. paths carry line numbers, exact values unchanged.`;
 var TIMELINE_RULE_LINE = `- TIMELINE \u2014 open each summary with one diary line stating when it happened: "Occurred: <first covered time> \u2013 <last covered time>" (yyyy-mm-dd hh:mm:ss, copied from the covered messages' time attributes; omit the line when none carry a time).`;
 var LEAN_TIMELINE_ANCHOR = "- Message refs of key anchors (m00420, m00510\u2013m00520) for decompress.";
 var leanWithTimeline = LEAN_HOW_TO_COMPRESS.replace(
