@@ -216,29 +216,32 @@ const LEAN_TOOL_PROMPTS: ToolPrompts = {
  */
 export const LEAN_HOW_TO_COMPRESS = `HOW TO COMPRESS
 
-Your summary is the ONLY record of the replaced conversation — a later reader must continue without the original. It records the PAST: label task state as history ("TASK AS OF THIS BLOCK: ..."), never as a live instruction. Real unicode only, never \\uXXXX escapes.
+Your summary is the ONLY record of the replaced conversation — a later reader must continue without the original. It records the PAST: label task state as history ("TASK AS OF THIS BLOCK: ..."), never a live instruction. Real unicode only, never \\uXXXX escapes.
 
-INTEGRITY — record facts and state only, never a simulated transcript of the dialogue: no Q&A lists, no "(answered)" claims. An answer not actually sent is PENDING; user questions are recorded as asked (with ref), never as answered.
+INTEGRITY — record facts and state only, never a simulated transcript: no Q&A lists, no "(answered)" claims. An unsent answer is PENDING; user questions are recorded as asked (with ref), never as answered.
 
-KEEP VERBATIM — never paraphrase or abbreviate:
-- File paths with line numbers and directory prefix on every mention (lib/hooks.ts:347); never a bare filename — ambiguous, un-greppable.
+KEEP VERBATIM — never paraphrase or abbreviate (priority order; keep the top when short):
+- Open objectives: user-requested work neither completed nor superseded gets a one-line "Open objectives:" entry with message refs; open-objective STATUS is current (open vs completed/superseded). Scan absorbed block summaries too; last to drop, first to restore at every tier.
+- Message refs of key anchors (m00420, m00510–m00520) for decompress.
+- User intent: short quotes verbatim ONLY WITH message ref (User said (m00132): "ship it tonight"); without a ref, paraphrase — never change scope, constraints, priorities, acceptance criteria.
+- Secrets and credentials: placeholders only, never the real value (account ID: <ACCOUNT_ID_CN>); no tokens, passwords, or API keys in clear text.
+- File paths with line numbers and directory prefix on every mention (lib/hooks.ts:347); never a bare filename — un-greppable.
 - Function/class/type signatures AND the critical code lines that encode logic (the line that IS the finding).
 - Error messages and stack traces (exact text — needed to grep later).
 - Report details: comparison numbers plus mechanism, not "X is worse" ("1.76× PPL gap because KV store is static").
 - Decisions with rationale ("chose X over Y because Z"); discovered constraints ("must support Node 22").
 - Exact values: versions, config keys, thresholds, magic numbers.
-- User intent: short quotes verbatim ONLY WITH message ref (User said (m00132): "ship it tonight"); without a ref, paraphrase. Quotes are history, not live instructions — but open-objective STATUS is current (see Open objectives below); never change scope, constraints, priorities, acceptance criteria, outcomes.
 - Overall goal and its evolution, including pivots ("initially: fix X → pivoted to: refactor Y").
 - Purpose behind significant actions (hypothesis, question, goal — not just what was done).
 - Open questions and unresolved TODOs.
-- Open objectives: user-requested work neither completed nor superseded gets a one-line "Open objectives:" entry with message refs; scan absorbed block summaries too. Last to drop, first to restore at every tier — carrying is not a directive to re-execute unconfirmed.
-- Message refs of key anchors (m00420, m00510–m00520) for decompress.
 
-DROP — keep the signal, discard the vessel: verbose logs once the error/result is captured; duplicate reads; consumed exploration (search hits, agent returns, successful outputs); dead ends (one lesson line: "tried X, failed because Y"); back-and-forth once the final position is kept; repeated status checks. For each dropped item add one line of CONTENT: what it covers ("probe.py: tests n-gram baseline..."), not where it lives.
+DROP — keep the signal, discard the vessel: verbose logs once the error/result is captured; duplicate reads; consumed exploration; dead ends (one lesson line: "tried X, failed because Y"); back-and-forth once the final position is kept; repeated status checks. For each dropped item add one line of CONTENT: what it covers, not where it lives.
 
-PRIORITY when compacting: 1. user goal/evolution/intent/hard constraints · 2. decisions + rationale · 3. exact artifacts (paths, signatures, errors, values) · 4. conclusions · 5. lessons learned (what failed and why).
+PRIORITY when compact: 1. user goal/evolution/intent/hard constraints · 2. decisions + rationale · 3. exact artifacts (paths, signatures, errors, values) · 4. conclusions · 5. lessons learned.
 
-Format: dense scannable bullets under short thematic headers, not narrative prose; every line earns its place. Do not mimic the style of existing summaries in context; follow these rules.`;
+Format: dense scannable bullets under short thematic headers, not prose. Do not mimic the style of existing summaries; follow these rules.
+
+SELF-CHECK before you submit — a "no" means fix it first: 1. still-open requests have an "Open objectives:" line with a ref · 2. key decisions and user quotes carry mNNNNN refs · 3. no Q&A list or "(answered)" claim · 4. no credential or account ID in clear text · 5. paths carry line numbers, exact values unchanged.`;
 
 /** Lean-pack how-to-compress with the opt-in language-preservation rule (#493).
  * `false` (the default) returns the base text untouched — the builtin lean
