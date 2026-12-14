@@ -41,7 +41,7 @@ function appendFrame(session: Session, turn: number, body: string): number {
 function appendAmbientRow(session: Session, text: string): number {
   session.append('user/message', createUserMessage({
     content: [{ type: 'text', text }],
-    source: { kind: 'plugin:billion-context' },
+    source: { kind: 'plugin:dsh-proactive-compaction' },
   }), { surfaceOp: 'append' })
   const nodes = session.surface.nodes
   return nodes[nodes.length - 1]!
@@ -146,7 +146,7 @@ test('ambient 2: only engine-authored rows carrying the marker are frames', () =
   // Same plugin name, DIFFERENT purpose: a compress-pair replacement stub.
   session.append('user/message', createUserMessage({
     content: [{ type: 'text', text: 'compress-pair stub' }],
-    source: { kind: 'plugin:billion-context' },
+    source: { kind: 'plugin:dsh-proactive-compaction' },
   }), { surfaceOp: 'append' })
   const stubSeq = session.surface.nodes[session.surface.nodes.length - 1]!
 
@@ -486,7 +486,7 @@ test('ambient 19: the frame is stamped with the session\'s REAL open turn, never
   // running" could be folded into a summary and freeze there as "no jobs".
   session.append('user/message', createUserMessage({
     content: [{ type: 'text', text: frameText }],
-    source: { kind: 'plugin:billion-context' },
+    source: { kind: 'plugin:dsh-proactive-compaction' },
   }), { surfaceOp: 'append' })
   const nodes = session.surface.nodes
   const frameSeq = nodes[nodes.length - 1]!

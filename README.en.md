@@ -1,13 +1,14 @@
-# billion-context
+# dsh-proactive-compaction
 
 [English](./README.en.md) | [中文](./README.md)
 
-> **📌 Scope: a standalone ACP plugin for the DeepSeek Harness**
-> This is **billion-context** — a compaction backend plugin that brings Active Context Pruning (ACP: the model decides *when* and *what* to compress) to the DeepSeek Harness. It is tuned for DSH's durable-surface model: quote-fidelity gating, user-verbatim preservation, and T1/T2/T3 layered compression. It ships and is maintained on its own release line.
-> The codebase began as a fork of `ranxianglei/billion-context` in its early days. After many rounds of DSH-specific work the two have diverged significantly, and this is now maintained as a **standalone plugin** — fixes and evolution happen here, and it neither follows nor replaces any other implementation.
+> **📌 Scope: a proactive-compaction plugin for the DeepSeek Harness**
+> This is **dsh-proactive-compaction** (formerly `billion-context`) — it hands compaction authority to the model: the model decides *when* and *what* to compress, and the plugin only nudges when context pressure rises instead of compressing for it. It is tuned for DSH's durable-surface model: quote-fidelity gating, user-verbatim preservation, and T1/T2/T3 layered compression. It ships and is maintained on its own release line.
+> The opposite of the host's `compaction-basic`: that one **compresses for you** at a threshold (an auto-generated summary replaces a range); this plugin **only reminds** — whether to compress, which range, and what the summary says is up to the model.
+> The codebase began as a fork of `ranxianglei/billion-context`. The compression core [acp-kernel](https://github.com/ranxianglei/acp-kernel) is vendored verbatim under `kernel/` (MIT, see [NOTICE](NOTICE)); the DSH adapter is original work maintained here.
 
 > **⚠️ Beta notice — not for production use**
-> This project (**v0.5.2**) is a work-in-progress beta. The [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) itself is also in **public beta**. **Do not use either in engineering / production environments** — expect breaking changes and rough edges.
+> This project (**v0.8.3**) is a work-in-progress beta. The [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) itself is also in **public beta**. **Do not use either in engineering / production environments** — expect breaking changes and rough edges.
 
 <p align="center">
 <strong>Built with gratitude on top of these projects</strong> — please give them a ⭐:
@@ -19,7 +20,7 @@
 </p>
 
 <p align="center">
-<strong>Billion-Context</strong> for <a href="https://github.com/deepseek-ai/deepseek-harness">DeepSeek Harness</a>
+<strong>Proactive Compaction</strong> for <a href="https://github.com/deepseek-ai/deepseek-harness">DeepSeek Harness</a>
 <br />
 The model decides <em>when</em> and <em>what</em> to compress — not a hard limit.
 </p>
@@ -27,23 +28,23 @@ The model decides <em>when</em> and <em>what</em> to compress — not a hard lim
 ---
 
 <p align="center">
-<a href="https://www.npmjs.com/package/billion-context"><img src="https://img.shields.io/npm/v/billion-context.svg?style=flat-square" alt="npm"></a>
-<a href="https://github.com/JiewiW/billion-context/blob/main/LICENSE"><img src="https://img.shields.io/npm/l/billion-context.svg?style=flat-square" alt="license"></a>
-<a href="https://github.com/JiewiW/billion-context"><img src="https://img.shields.io/badge/GitHub-JiewiW%2Fbillion--context--dsh-181717?style=flat-square&logo=github" alt="GitHub"></a>
+<a href="https://www.npmjs.com/package/dsh-proactive-compaction"><img src="https://img.shields.io/npm/v/dsh-proactive-compaction.svg?style=flat-square" alt="npm"></a>
+<a href="https://github.com/JiewiW/dsh-proactive-compaction/blob/main/LICENSE"><img src="https://img.shields.io/npm/l/dsh-proactive-compaction.svg?style=flat-square" alt="license"></a>
+<a href="https://github.com/JiewiW/dsh-proactive-compaction"><img src="https://img.shields.io/badge/GitHub-JiewiW%2Fdsh--proactive--compaction-181717?style=flat-square&logo=github" alt="GitHub"></a>
 <a href="https://github.com/topics/dsh-plugin"><img src="https://img.shields.io/badge/topic-dsh--plugin-blue?style=flat-square" alt="dsh-plugin"></a>
 </p>
 
 <p align="center">
-<code>npm install billion-context</code>
+<code>npm install dsh-proactive-compaction</code>
 </p>
 
 ---
 
 ## Why?
 
-When conversations get long, the model runs out of context. Most tools hard-truncate — silently dropping earlier messages. **billion-context** gives the model a `compress` tool: the LLM decides **when** and **what** to compress into high-fidelity summaries, preserving critical details (file paths, decisions, error strings) while reclaiming context space.
+When conversations get long, the model runs out of context. Most tools hard-truncate — silently dropping earlier messages. **dsh-proactive-compaction** gives the model a `compress` tool: the LLM decides **when** and **what** to compress into high-fidelity summaries, preserving critical details (file paths, decisions, error strings) while reclaiming context space.
 
-Unlike DSH's built-in auto-compaction (which replaces a range with an automatically generated summary), billion-context:
+Unlike DSH's built-in auto-compaction (which replaces a range with an automatically generated summary), dsh-proactive-compaction:
 
 - **Model-driven** — the model writes the summary itself; there is no second LLM summarization call
 - **Advisory, never imperative** — automatic policy only *nudges*; the model decides whether and when to compress (one exception: a provider-confirmed context overflow lets the engine recover once by itself — see `maxOverflowRetries` in the configuration table)
@@ -51,7 +52,7 @@ Unlike DSH's built-in auto-compaction (which replaces a range with an automatica
 - **Long tasks hold steady** — every step builds on the results before it; key conclusions stay usable and compound, so very long tasks actually finish
 - **Context stays lean** — every request rides on a small, distilled slice of context with only the key information; no bulk compression of large ranges, so details don't decay with it — and tokens stay low
 
-This plugin brings ACP to the DeepSeek Harness: the compression core ([acp-kernel](https://github.com/ranxianglei/acp-kernel), **in-repo under `kernel/` since v0.5.0**) is reused verbatim, and the adapter layer is implemented independently against DSH's durable-surface model — see [docs](https://github.com/JiewiW/billion-context/tree/main/docs) for the verified mapping. The default-behavior design baseline comes from [billion-context-pi](https://github.com/ranxianglei/billion-context-pi) (the Pi coding-agent adapter).
+This plugin brings ACP to the DeepSeek Harness: the compression core ([acp-kernel](https://github.com/ranxianglei/acp-kernel), **in-repo under `kernel/` since v0.5.0**) is reused verbatim, and the adapter layer is implemented independently against DSH's durable-surface model — see [docs](https://github.com/JiewiW/dsh-proactive-compaction/tree/main/docs) for the verified mapping. The default-behavior design baseline comes from [billion-context-pi](https://github.com/ranxianglei/billion-context-pi) (the Pi coding-agent adapter).
 
 ## Install
 
@@ -62,7 +63,7 @@ This plugin brings ACP to the DeepSeek Harness: the compression core ([acp-kerne
 Click install in DSH's plugin store, or run:
 
 ```bash
-dsh plugin --profile web add billion-context
+dsh plugin --profile web add dsh-proactive-compaction
 ```
 
 The command installs the package and automatically layers this package's bundle patch ([cordis.patch.yml](cordis.patch.yml)) into the profile's composition. The patch does two things:
@@ -94,7 +95,7 @@ Restart `dsh` afterwards (bundle layers are composed at startup), open a new ses
 **Path B: plain `npm install` (package only — a composition row is required).**
 
 ```bash
-npm install billion-context
+npm install dsh-proactive-compaction
 ```
 
 This only installs the package into your project/global store; it does **not** touch any profile — add a composition row as shown below or the engine never mounts.
@@ -102,7 +103,7 @@ This only installs the package into your project/global store; it does **not** t
 **Install from the git source (`github:` spec — the form the plugin store shows).** The prebuilt `dist/` artifacts are committed to this repository, so a git-source install also works out of the box — **no build step needed**, and pnpm 11's default build-script blocking (`allowBuilds`) never applies to this package:
 
 ```bash
-dsh plugin --profile web add github:JiewiW/billion-context#v0.4.0
+dsh plugin --profile web add github:JiewiW/dsh-proactive-compaction#v0.4.0
 ```
 
 Prefer a `#<tag>` ref to get artifacts identical to that npm release; without a ref you get the latest default-branch build. Only building the repo yourself (`npm run build`) requires approving build scripts. Background and trade-offs: [docs/git-source-install-design.md](docs/git-source-install-design.md) (issue #92).
@@ -115,7 +116,7 @@ Two audiences: ① Path B (plain npm install) users, who must write a compositio
 
 ```yaml
 - id: compaction-acp
-  name: 'billion-context'
+  name: 'dsh-proactive-compaction'
   config:
     modelContextLimit: 128000   # optional; omit to auto-detect the model's real window (fallback 128000)
 ```
@@ -134,7 +135,7 @@ Two audiences: ① Path B (plain npm install) users, who must write a compositio
 
 - insert:
     - id: compaction-acp
-      name: 'billion-context'
+      name: 'dsh-proactive-compaction'
       config:
         modelContextLimit: 128000   # optional; omit to auto-detect the model's real window (fallback 128000)
 ```
@@ -182,7 +183,7 @@ Changing a window key (`modelContextLimit` / `autoModelContextLimit`) clears the
 
 # Then mount this engine
 - id: compaction-acp
-  name: 'billion-context'
+  name: 'dsh-proactive-compaction'
   config:
     modelContextLimit: 128000   # optional; omit to auto-detect the model's real window (fallback 128000)
 ```
@@ -227,7 +228,7 @@ A walkthrough of the ACP philosophy this project inherits — how active context
 
 - **Summary source framing**: every compaction summary is prefixed at write time with `[Model-written summary — not user words; re-verify any obligations before relying on them]` — written into BOTH the durable summary event and its checkpoint node (one identical text), with an idempotent projection-time safety net for legacy blocks. Purpose: stop the model from executing obligation-like sentences inside a summary as if they were the user's own words.
 - **Slim nudges**: the compression philosophy/rules sections are no longer repeated in every nudge body (they already live in the system prompt); a nudge carries only the trigger frame + context breakdown + range table. The template path (`config.prompts.nudge`) strips the same sections. Design background: [docs/injection-governance-design.md](docs/injection-governance-design.md).
-- **Not implemented yet — `acp_rule` (persistent rules layer)**: `billion-context-pi` ships a fifth model tool, `acp_rule` (opt-in via `"rules": true`), for recording short principle-level reminders mid-conversation that **survive compaction**. This plugin does not include it yet. **The kernel-side blocker is gone**: this repo's pin is now acp-kernel **0.0.101**, whose entry point exports the full rules API (`RULE_TOOL_NAME` / `addRule` / `removeRule` / `clearRules` / `formatRulesForPrompt` / `formatRulesList` / `resolveRuleLimits` from `dist/rules.js`), plus the `RuleRecord` / `RulesConfig` types and the `rules` / `nextRuleId` state fields — what remains is the porting work itself (fifth tool + `config.rules` wiring), not a missing kernel surface. Porting plan: [issue #189](https://github.com/JiewiW/billion-context/issues/189) (docs fallback → pin bump → fifth tool wired through the kernel API). Workarounds until then: put standing agreements in AGENTS.md (injected instruction rows are barrier-protected and survive compression), or inject them statically via `config.prompts.systemPrompt` — neither supports registering, listing, or revoking rules mid-conversation.
+- **Not implemented yet — `acp_rule` (persistent rules layer)**: `billion-context-pi` ships a fifth model tool, `acp_rule` (opt-in via `"rules": true`), for recording short principle-level reminders mid-conversation that **survive compaction**. This plugin does not include it yet. **The kernel-side blocker is gone**: this repo's pin is now acp-kernel **0.0.101**, whose entry point exports the full rules API (`RULE_TOOL_NAME` / `addRule` / `removeRule` / `clearRules` / `formatRulesForPrompt` / `formatRulesList` / `resolveRuleLimits` from `dist/rules.js`), plus the `RuleRecord` / `RulesConfig` types and the `rules` / `nextRuleId` state fields — what remains is the porting work itself (fifth tool + `config.rules` wiring), not a missing kernel surface. Porting plan: [issue #189](https://github.com/JiewiW/dsh-proactive-compaction/issues/189) (docs fallback → pin bump → fifth tool wired through the kernel API). Workarounds until then: put standing agreements in AGENTS.md (injected instruction rows are barrier-protected and survive compression), or inject them statically via `config.prompts.systemPrompt` — neither supports registering, listing, or revoking rules mid-conversation.
 
 ## Dependencies & credits
 
@@ -236,11 +237,13 @@ This project stands on the shoulders of the following work — all MIT licensed.
 | Project | Author | Role |
 |---|---|---|
 | **[billion-context-pi](https://github.com/ranxianglei/billion-context-pi)** | [ranxianglei](https://github.com/ranxianglei) | Design source for the adapter, tool semantics, and this project's default configuration (the early codebase was forked from it) |
-| **[acp-kernel](https://github.com/ranxianglei/acp-kernel)** | [ranxianglei](https://github.com/ranxianglei) | Framework-agnostic context-compression engine — reused **verbatim as a pinned runtime dependency** (refs, blocks, tiers, nudge decisions, search, status) |
+| **[acp-kernel](https://github.com/ranxianglei/acp-kernel)** | [ranxianglei](https://github.com/ranxianglei) | Framework-agnostic context-compression engine — reused **verbatim, vendored under `kernel/`** since v0.5.0 (`file:./kernel`, inlined by tsup `noExternal`; refs, blocks, tiers, nudge decisions, search, status) |
 | **[opencode-acp](https://github.com/ranxianglei/opencode-acp)** | [ranxianglei](https://github.com/ranxianglei) | Origin of the ACP ("model decides when and what to compress") design |
 | **[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)** | DeepSeek AI | The host platform this project extends (compaction capability seam, agent presets, durable session log) |
 
-This project's compression core comes from `acp-kernel` (a pinned dependency, inlined at build); its default-behavior baseline comes from `billion-context-pi`. The DSH adapter layer — session-event projection, durable surface transaction, model tools, nudge, config, host-state frames — is original work in this repository and is maintained here. Copyright and licenses for the projects above remain with their respective authors; see [LICENSE](LICENSE) for this project's terms.
+This project's compression core comes from `acp-kernel` (vendored under `kernel/` since v0.5.0, inlined into `dist/` at build time); its default-behavior baseline comes from `billion-context-pi`. The DSH adapter layer — session-event projection, durable surface transaction, model tools, nudge, config, host-state frames — is original work in this repository and is maintained here. Copyright and licenses for the projects above remain with their respective authors; the inlined kernel ships with its license text [LICENSE-acp-kernel](LICENSE-acp-kernel) and provenance note [NOTICE](NOTICE); see [LICENSE](LICENSE) for this project's terms.
+
+**Code composition** (so you can judge provenance): `kernel/` is ~26k lines (acp-kernel, verbatim), `src/` is ~9.6k lines (the DSH adapter, original work here).
 
 ## Configuration
 
@@ -304,7 +307,7 @@ This is the dependency [acp-kernel](https://github.com/ranxianglei/acp-kernel) 5
 - **compression cannot help**: the throw happens before any compression decision, and the `compress` tool itself goes through the same path;
 - **restarting dsh cannot help either**: kernel state is pure in-memory and never persisted, so after a restart the very first turn must renumber the ENTIRE log from scratch — if the log already holds more than ~100k message-level events, it hits the cap again immediately.
 
-On kernels before 0.0.101, **"a log above ~100k message-level events = the session is permanently unusable under ACP" was a hard wall** for this plugin. The proper fix is widening the ref space from 5 to 7 digits: requested in [acp-kernel#483](https://github.com/ranxianglei/acp-kernel/issues/483) and released in **0.0.101** (tracked in [docs/upstream-tracker.md](docs/upstream-tracker.md); issue [#187](https://github.com/JiewiW/billion-context/issues/187) is now resolved).
+On kernels before 0.0.101, **"a log above ~100k message-level events = the session is permanently unusable under ACP" was a hard wall** for this plugin. The proper fix is widening the ref space from 5 to 7 digits: requested in [acp-kernel#483](https://github.com/ranxianglei/acp-kernel/issues/483) and released in **0.0.101** (tracked in [docs/upstream-tracker.md](docs/upstream-tracker.md); issue [#187](https://github.com/JiewiW/dsh-proactive-compaction/issues/187) is now resolved).
 
 **What to do**:
 

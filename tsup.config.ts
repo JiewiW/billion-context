@@ -16,4 +16,10 @@ export default defineConfig({
   clean: true,
   external: [/^@deepseek-ai\//],
   noExternal: ['acp-kernel'],
+  // The inlined kernel is acp-kernel (MIT, © ranxianglei). MIT requires the
+  // notice to travel with copies of the bundle, not only with the tarball's
+  // LICENSE-acp-kernel file.
+  banner: {
+    js: '/*! dsh-proactive-compaction | MIT | contains acp-kernel (c) 2026 ranxianglei, MIT — see NOTICE */',
+  },
 })

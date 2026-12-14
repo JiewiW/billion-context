@@ -1,7 +1,7 @@
 /**
- * client.js — billion-context 的设置页标签页（web 客户端）。
+ * client.js — dsh-proactive-compaction 的设置页标签页（web 客户端）。
  *
- * 单个「上下文压缩 (ACP)」标签页承载两块内容：
+ * 单个「主动压缩 (ACP)」标签页承载两块内容：
  *   1. 编辑 `forceCompressPlugins`（运算符白名单，见 docs/form-spec.md
  *      §「关于面板白名单」）；宿主自带表单只渲染标量控件，数组字段用
  *      `@deepseek-ai/dsh-client-ui-settings` 的 configForms 直接读写同一
@@ -22,14 +22,14 @@
  * 就用自己的包名声明），另配一个手填框兜住两者不一致的插件。
  */
 window.__ModuleLoader__.load({
-  id: 'billion-context',
+  id: 'dsh-proactive-compaction',
   factory: (require) => {
     var module = { exports: {} };
     var exports = module.exports;
     Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 
     var React = require('react');
-    var NS = 'billionContextSettings';
+    var NS = 'dshProactiveCompactionSettings';
 
     /**
      * 宿主把 plugin 条目挂在 profile 的 composition 行 id 上。bundle 自带的
@@ -37,7 +37,7 @@ window.__ModuleLoader__.load({
      * `dsh plugin add` 直接安装时也见过以包名为 id 的形态。两个都试，
      * 谁先被 describe() 收录就绑谁（都不在 = 不注册，不留空标签页）。
      */
-    var NAMESPACE_CANDIDATES = ['compaction-acp', 'billion-context'];
+    var NAMESPACE_CANDIDATES = ['compaction-acp', 'dsh-proactive-compaction', 'billion-context'];
 
     var zh = {
       tab: '上下文压缩 (ACP)',
@@ -378,7 +378,7 @@ window.__ModuleLoader__.load({
    * 分析器必须与运行时逐条对齐，否则会把引擎实际可压的族报成屏障、把引擎
    * 实际保护的用户帧报成可压。这些表是纯名单，不引入任何语义推断。
    */
-  var METADATA_PLUGINS = { 'acp-nudge': true, 'billion-context': true }
+  var METADATA_PLUGINS = { 'acp-nudge': true, 'dsh-proactive-compaction': true, 'billion-context': true }
   var REAL_CONTENT_PLUGINS = {
     '@deepseek-ai/dsh-system-prompt': true,
     'user-approval': true,
@@ -816,7 +816,7 @@ window.__ModuleLoader__.load({
     return {
       schemaVersion: SCHEMA_VERSION,
       generatedAt: new Date().toISOString(),
-      generator: 'billion-context/scripts/compressibility-core.cjs',
+      generator: 'dsh-proactive-compaction/scripts/compressibility-core.cjs',
       input: {
         name: meta.name || null,
         path: meta.path || null,
@@ -1010,7 +1010,7 @@ window.__ModuleLoader__.load({
           return ctx.slots.inject('settings.section', function () {
             return ctx.slots.register({
               name: 'settings.section',
-              id: 'billion-context',
+              id: 'dsh-proactive-compaction',
               order: 27,
               label: function () { return t('tab'); },
               locale: NS,

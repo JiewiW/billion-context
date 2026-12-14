@@ -1,6 +1,7 @@
 /**
- * billion-context — Active Context Pruning (ACP) for the DeepSeek Harness,
- * delivered as a `CompactionEngine` backend.
+ * dsh-proactive-compaction — the model decides when and what to compress
+ * (active context pruning) for the DeepSeek Harness, delivered as a
+ * `CompactionEngine` backend.
  *
  * The model decides when and what to compress (pure ACP semantics):
  *  - the `compress` tool durably shadows a surface range with the model-written
@@ -14,8 +15,8 @@
  * Mount it wherever a compaction backend is expected:
  *
  * ```yaml
- * - id: compaction-billion-context
- *   name: 'billion-context'
+ * - id: compaction-acp
+ *   name: 'dsh-proactive-compaction'
  *   config:
  *     modelContextLimit: 128000
  * ```
@@ -23,7 +24,7 @@
  * The package registers `ctx.compaction` plus the four model tools and the
  * `/acp-prune` command when the hosting composition provides `ctx.tools` /
  * `ctx.commands`.
- * @module billion-context
+ * @module dsh-proactive-compaction
  */
 import type { Context } from '@deepseek-ai/cordis';
 import { CompactionEngine, type CompactionAgentContext, type CompactionResult, type CompactionTrigger, type ManualCompactAgentContext } from '@deepseek-ai/dsh-compaction';
@@ -163,7 +164,7 @@ export interface AcpConfig {
      * loss; a producer that never adopts it would otherwise keep its frames
      * uncompressible forever. Checking a plugin here is the operator saying:
      * I accept those frames are rebuilt or worthless (the settings page's
-     * billion-context tab offers the list).
+     * dsh-proactive-compaction tab offers the list).
      *
      * Cost is irreversible for the frames removed: a plugin whose frames carry
      * accumulated conclusions loses that knowledge permanently. Unlike

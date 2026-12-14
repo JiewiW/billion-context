@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 
-// Git-source installs (`dsh plugin add github:Tyan66666/billion-context#<ref>`,
+// Git-source installs (`dsh plugin add github:Tyan66666/dsh-proactive-compaction#<ref>`,
 // the form the plugin store shows) ship the repo verbatim: pnpm ≥10/11 blocks
 // dependency build scripts by default (`allowBuilds`), and for a git-hosted
 // package the approval key must contain the exact resolved commit hash
@@ -46,7 +46,7 @@ test('the entry points and bundle patch resolve to committed files', () => {
 })
 
 test('the web client bundle ships and is declared for the browser', () => {
-	// The settings page's billion-context tab lives in `client.js`, discovered
+	// The settings page's dsh-proactive-compaction tab lives in `client.js`, discovered
 	// from `dsh.client` through `exports["./client"]`. A git install builds
 	// nothing, so both the declaration and the committed file are load-bearing:
 	// dropping either makes the tab silently disappear from Settings.
@@ -60,7 +60,7 @@ test('the web client bundle ships and is declared for the browser', () => {
 	// The browser module table only accepts this registration shape, and the id
 	// must equal the package name or the host cannot attribute the module.
 	assert.match(source, /__ModuleLoader__\.load\(/u, 'client bundle must register through __ModuleLoader__')
-	assert.match(source, /id: 'billion-context'/u, 'client module id must equal the package name')
+	assert.match(source, /id: 'dsh-proactive-compaction'/u, 'client module id must equal the package name')
 	assert.match(source, /settings\.section/u, 'client bundle must register the settings tab')
 })
 

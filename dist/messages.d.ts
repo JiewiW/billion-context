@@ -8,7 +8,7 @@
  * Mirrors billion-context-pi's `projectMessage`/`entriesToCoreMessages`
  * against DSH event shapes (see V-verification: SurfaceEventType =
  * 'user/message' | 'assistant/message' | 'tool/result').
- * @module billion-context-pi-dsh/messages
+ * @module dsh-proactive-compaction/messages
  */
 import type { CoreMessage, MessageProvenance } from 'acp-kernel';
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session';
@@ -18,6 +18,9 @@ declare module '@deepseek-ai/dsh-llm' {
             kind: 'plugin:acp-nudge';
         };
         acpPrune: {
+            kind: 'plugin:dsh-proactive-compaction';
+        };
+        acpPruneLegacy: {
             kind: 'plugin:billion-context';
         };
         compactCheckpoint: {
@@ -133,7 +136,7 @@ export declare const AMBIENT_FRAME_PREFIX = "[ACP-STATE]";
 /** The `turn=<n>` ordinal an ambient frame embeds, or null when absent. */
 export declare function ambientTurnOfText(text: string): number | null;
 /**
- * True for a host-state frame row: engine-authored (`plugin:billion-context`,
+ * True for a host-state frame row: engine-authored (`plugin:dsh-proactive-compaction`,
  * classified `metadata`, so it never wins user-turn protection and never reads
  * as the user speaking) AND carrying the marker. Both conditions matter: the
  * same plugin name also stamps compress-pair replacement stubs, which are NOT

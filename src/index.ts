@@ -1,6 +1,7 @@
 /**
- * billion-context — Active Context Pruning (ACP) for the DeepSeek Harness,
- * delivered as a `CompactionEngine` backend.
+ * dsh-proactive-compaction — the model decides when and what to compress
+ * (active context pruning) for the DeepSeek Harness, delivered as a
+ * `CompactionEngine` backend.
  *
  * The model decides when and what to compress (pure ACP semantics):
  *  - the `compress` tool durably shadows a surface range with the model-written
@@ -14,8 +15,8 @@
  * Mount it wherever a compaction backend is expected:
  *
  * ```yaml
- * - id: compaction-billion-context
- *   name: 'billion-context'
+ * - id: compaction-acp
+ *   name: 'dsh-proactive-compaction'
  *   config:
  *     modelContextLimit: 128000
  * ```
@@ -23,7 +24,7 @@
  * The package registers `ctx.compaction` plus the four model tools and the
  * `/acp-prune` command when the hosting composition provides `ctx.tools` /
  * `ctx.commands`.
- * @module billion-context
+ * @module dsh-proactive-compaction
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -282,7 +283,7 @@ export interface AcpConfig {
    * loss; a producer that never adopts it would otherwise keep its frames
    * uncompressible forever. Checking a plugin here is the operator saying:
    * I accept those frames are rebuilt or worthless (the settings page's
-   * billion-context tab offers the list).
+   * dsh-proactive-compaction tab offers the list).
    *
    * Cost is irreversible for the frames removed: a plugin whose frames carry
    * accumulated conclusions loses that knowledge permanently. Unlike
@@ -664,7 +665,7 @@ export class AcpCompactionEngine extends CompactionEngine {
         // The watcher callback runs inside the settings commit loop; a sync
         // throw must not escape into it (the loop logs and continues, but our
         // diff handler owns its failures — warn and keep the last good).
-        this.ctx.logger.warn(`billion-context: applying settings change failed: ${String(error)}`)
+        this.ctx.logger.warn(`dsh-proactive-compaction: applying settings change failed: ${String(error)}`)
       }
     }
     this.resyncSettings = applySettings
@@ -743,7 +744,7 @@ export class AcpCompactionEngine extends CompactionEngine {
             const rows = (service.describe as AcpSettingsService['describe']).call(service)
             if (!rows.some((row) => String(row.ns) === ACP_SETTINGS_NAMESPACE)) {
               this.ctx.logger.warn(
-                'billion-context: SettingsForms is present but no profile entry named "compaction-acp" is visible — '
+                'dsh-proactive-compaction: SettingsForms is present but no profile entry named "compaction-acp" is visible — '
                 + 'the six knobs keep their composition values; /acp-prune config needs a composition row with that id '
                 + '(the bundle install provides it)',
               )
@@ -760,7 +761,7 @@ export class AcpCompactionEngine extends CompactionEngine {
         // available and fail every write with opaque errors. Values keep
         // flowing from the composition row through the untouched thunk.
         this.ctx.logger.warn(
-          'billion-context: host settings service speaks neither installSection (dsh-settings <= 0.1.6) '
+          'dsh-proactive-compaction: host settings service speaks neither installSection (dsh-settings <= 0.1.6) '
           + 'nor SettingsForms describe/update/replace (>= 0.1.7) — the compaction-acp settings section is '
           + 'unavailable; the six knobs keep their composition values',
         )
@@ -865,7 +866,7 @@ export class AcpCompactionEngine extends CompactionEngine {
       // escalated is harmless: it only affects prompt text, not tool access.
       if (event.type === 'compaction/summary' && this.forceCompressSessions.has(session.id)) {
         this.releaseForceCompress(session.id)
-        ctx.logger.info(`billion-context: forceCompress escalation cleared for session ${session.id} — compress succeeded`)
+        ctx.logger.info(`dsh-proactive-compaction: forceCompress escalation cleared for session ${session.id} — compress succeeded`)
       }
       // An assistant message on a session that just overflowed means the retry
       // (or a later request) made progress: reset that agent's overflow budget
@@ -897,7 +898,7 @@ export class AcpCompactionEngine extends CompactionEngine {
       // before the agent loop resumes, so the pair is hidden before the next
       // request is built.
       deferCompressPairHide(session, callId, event.seq, (error) => {
-        ctx.logger.warn(`billion-context: hide compress call/result pair failed: ${String(error)}`)
+        ctx.logger.warn(`dsh-proactive-compaction: hide compress call/result pair failed: ${String(error)}`)
       })
     })
     ctx.on('agent/pre-step', async (payload, next) => {
@@ -952,7 +953,7 @@ export class AcpCompactionEngine extends CompactionEngine {
           // is spent: log WHY the model stops receiving nudges instead of
           // letting the silence look like a bug (issue #108 review).
           ctx.logger.warn(
-            `billion-context: emergency nudge suppressed — per-turn budget of ${EMERGENCY_NUDGE_MAX_PER_TURN} spent (session ${payload.agent.session.id}); pressure is still above the emergency threshold`,
+            `dsh-proactive-compaction: emergency nudge suppressed — per-turn budget of ${EMERGENCY_NUDGE_MAX_PER_TURN} spent (session ${payload.agent.session.id}); pressure is still above the emergency threshold`,
           )
         },
       )
@@ -1003,7 +1004,7 @@ export class AcpCompactionEngine extends CompactionEngine {
           // disposable — the next step rebuilds it. Declaring `all` keeps our
           // own producer inside the three-tag contract instead of inventing a
           // private vocabulary the classifier would have to treat as protected.
-          source: { kind: 'plugin:billion-context', plugin: 'billion-context', form: 'all' },
+          source: { kind: 'plugin:dsh-proactive-compaction', plugin: 'dsh-proactive-compaction', form: 'all' },
         })],
       }
     })
@@ -1037,7 +1038,7 @@ export class AcpCompactionEngine extends CompactionEngine {
         // ledger that throws (or a user provider with a bug) must not fail the
         // step. Log once per occurrence and continue with the untouched
         // decision — the model still runs, it just does not see the frame.
-        ctx.logger.warn(`billion-context: host-state frame skipped — provider failed: ${String(error)}`)
+        ctx.logger.warn(`dsh-proactive-compaction: host-state frame skipped — provider failed: ${String(error)}`)
         return decision
       }
       if (body === null || body.trim() === '') return decision
@@ -1077,7 +1078,7 @@ export class AcpCompactionEngine extends CompactionEngine {
           content: [{ type: 'text', text }],
           // 环境帧是状态快照：最新一条必须留在当前回合，旧回合的已被新快照覆盖，
           // 声明 latest 才能让投影层与内核原文保护都把它当可折叠内容。
-          source: { kind: 'plugin:billion-context', plugin: 'billion-context', form: 'latest' },
+          source: { kind: 'plugin:dsh-proactive-compaction', plugin: 'dsh-proactive-compaction', form: 'latest' },
         })],
       }
     })
@@ -1113,7 +1114,7 @@ export class AcpCompactionEngine extends CompactionEngine {
       const max = this.config.maxOverflowRetries ?? 1
       if (retries >= max) {
         this.ctx.logger.warn(
-          `billion-context: context-overflow recovery budget spent (${max} retries) for session ${agent.session.id}; preserving the original request error`,
+          `dsh-proactive-compaction: context-overflow recovery budget spent (${max} retries) for session ${agent.session.id}; preserving the original request error`,
         )
         return next()
       }
@@ -1128,13 +1129,13 @@ export class AcpCompactionEngine extends CompactionEngine {
           // surface shrank, so retrying from the replacement surface is the
           // best move even though the bookkeeping failed.
           this.ctx.logger.warn(
-            `billion-context: context-overflow compaction failed after durable surface progress: ${message}; retrying from the replacement surface`,
+            `dsh-proactive-compaction: context-overflow compaction failed after durable surface progress: ${message}; retrying from the replacement surface`,
           )
           this.overflowRetries.set(agent, retries + 1)
           return { kind: 'retry' }
         }
         this.ctx.logger.warn(
-          `billion-context: context-overflow compaction failed: ${message}; ${signal.aborted ? 'cancellation prevents retry' : 'preserving the original request error'}`,
+          `dsh-proactive-compaction: context-overflow compaction failed: ${message}; ${signal.aborted ? 'cancellation prevents retry' : 'preserving the original request error'}`,
         )
         return next()
       }
@@ -1157,7 +1158,7 @@ export class AcpCompactionEngine extends CompactionEngine {
     const systemPrompt = ctx.get('systemPrompt')
     if (systemPrompt !== undefined) {
       systemPrompt.section({
-        name: 'billion-context',
+        name: 'dsh-proactive-compaction',
         order: ACP_SYSTEM_PROMPT_ORDER,
         text: renderSystemPrompt(this.prompts),
       })
@@ -1169,7 +1170,7 @@ export class AcpCompactionEngine extends CompactionEngine {
         if (registry === undefined) return
         done = true
         registry.section({
-          name: 'billion-context',
+          name: 'dsh-proactive-compaction',
           order: ACP_SYSTEM_PROMPT_ORDER,
           text: renderSystemPrompt(this.prompts),
         })
@@ -1268,7 +1269,7 @@ export class AcpCompactionEngine extends CompactionEngine {
         // came from (a gateway that disclosed no window read as ~55% of 128K
         // when the real window was 1M).
         this.ctx.logger.warn(
-          `billion-context: context-window auto-detection failed for ${provider}/${model} — using the ${DEFAULT_CONTEXT_WINDOW} fallback (change modelContextLimit or autoModelContextLimit via /acp-prune config — or restart — to re-probe)`,
+          `dsh-proactive-compaction: context-window auto-detection failed for ${provider}/${model} — using the ${DEFAULT_CONTEXT_WINDOW} fallback (change modelContextLimit or autoModelContextLimit via /acp-prune config — or restart — to re-probe)`,
         )
         window = { limit: DEFAULT_CONTEXT_WINDOW, source: 'default', provider, model, probeFailed: true }
         cap = null // the probe failed or disclosed nothing — no cap either
@@ -1293,7 +1294,7 @@ export class AcpCompactionEngine extends CompactionEngine {
   private onSettingsChanged(prev: AcpSettings, next: AcpSettings): void {
     const effect = describeSettingsChange(prev, next)
     for (const warning of effect.warnings) {
-      this.ctx.logger.warn(`billion-context: ${warning}`)
+      this.ctx.logger.warn(`dsh-proactive-compaction: ${warning}`)
     }
     if (effect.clearWindowCache) this.windowCache.clear()
     if (effect.clearNudgeDedup) this.lastNudgeTurn.clear()
@@ -1457,7 +1458,7 @@ export class AcpCompactionEngine extends CompactionEngine {
     signal?.throwIfAborted()
     throw new ManualCompactionError(
       'summary',
-      'billion-context is model-driven: use the compress tool instead of automatic summarization',
+      'dsh-proactive-compaction is model-driven: use the compress tool instead of automatic summarization',
     )
   }
 }

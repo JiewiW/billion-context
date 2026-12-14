@@ -1,13 +1,14 @@
-# billion-context
+# dsh-proactive-compaction
 
 [中文](./README.md) | [English](./README.en.md)
 
-> **📌 定位：面向 DeepSeek Harness 的独立 ACP 插件**
-> 本项目是 **billion-context**——为 DeepSeek Harness 提供 Active Context Pruning（ACP，模型自主决定何时压缩、压缩什么）的压缩后端插件。针对 DSH 的 durable-surface 模型做了上下文保真（引用保真门、用户原文保留）与 T1/T2/T3 分层压缩调优，并以独立版本线发布与维护。
-> 代码库早期源自 `ranxianglei/billion-context` 的 fork；历经多轮 DSH 定制后两者已显著分化，现作为**全新插件独立维护**——修复与演进都在本仓库进行，不跟随、也不替代任何其它实现。
+> **📌 定位：面向 DeepSeek Harness 的「主动压缩」插件**
+> 本项目是 **dsh-proactive-compaction**（原名 `billion-context`）——把压缩权交给模型：何时压缩、压缩什么由模型自己决定，插件只在上下文压力上升时提醒（nudge），不替模型压。针对 DSH 的 durable-surface 模型做了上下文保真（引用保真门、用户原文保留）与 T1/T2/T3 分层压缩调优，并以独立版本线发布与维护。
+> 与宿主内置的 `compaction-basic` 正相反：后者到阈值**替你压**（自动生成的摘要替换一段范围），本插件**只提醒**——压不压、压哪段、摘要写什么，都由模型决定。
+> 代码库早期源自 `ranxianglei/billion-context` 的 fork；压缩内核 [acp-kernel](https://github.com/ranxianglei/acp-kernel) 原样内置在本仓 `kernel/`（MIT，见 [NOTICE](NOTICE)），DSH 适配层为本仓原创。
 
 > **⚠️ 测试版声明——请勿用于生产环境**
-> 本项目（**v0.5.3**）仍处于开发中的测试版。[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 本身也处于**公开测试版**阶段。**请勿将两者用于工程化 / 生产环境**——预期会有破坏性变更与粗糙之处。
+> 本项目（**v0.8.3**）仍处于开发中的测试版。[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 本身也处于**公开测试版**阶段。**请勿将两者用于工程化 / 生产环境**——预期会有破坏性变更与粗糙之处。
 
 <p align="center">
 <strong>衷心感谢以下项目——请给它们一个 ⭐：</strong>
@@ -19,7 +20,7 @@
 </p>
 
 <p align="center">
-<strong>Billion-Context</strong> for <a href="https://github.com/deepseek-ai/deepseek-harness">DeepSeek Harness</a>
+<strong>Proactive Compaction</strong> for <a href="https://github.com/deepseek-ai/deepseek-harness">DeepSeek Harness</a>
 <br />
 由模型决定<em>何时</em>压缩、<em>压缩什么</em>——而不是一个硬性上限。
 </p>
@@ -27,23 +28,23 @@
 ---
 
 <p align="center">
-<a href="https://www.npmjs.com/package/billion-context"><img src="https://img.shields.io/npm/v/billion-context.svg?style=flat-square" alt="npm"></a>
-<a href="https://github.com/JiewiW/billion-context/blob/main/LICENSE"><img src="https://img.shields.io/npm/l/billion-context.svg?style=flat-square" alt="license"></a>
-<a href="https://github.com/JiewiW/billion-context"><img src="https://img.shields.io/badge/GitHub-JiewiW%2Fbillion--context-181717?style=flat-square&logo=github" alt="GitHub"></a>
+<a href="https://www.npmjs.com/package/dsh-proactive-compaction"><img src="https://img.shields.io/npm/v/dsh-proactive-compaction.svg?style=flat-square" alt="npm"></a>
+<a href="https://www.npmjs.com/package/dsh-proactive-compaction"><img src="https://img.shields.io/npm/l/dsh-proactive-compaction.svg?style=flat-square" alt="license"></a>
+<a href="https://github.com/JiewiW/dsh-proactive-compaction"><img src="https://img.shields.io/badge/GitHub-JiewiW%2Fdsh--proactive--compaction-181717?style=flat-square&logo=github" alt="GitHub"></a>
 <a href="https://github.com/topics/dsh-plugin"><img src="https://img.shields.io/badge/topic-dsh--plugin-blue?style=flat-square" alt="dsh-plugin"></a>
 </p>
 
 <p align="center">
-<code>npm install billion-context</code>
+<code>npm install dsh-proactive-compaction</code>
 </p>
 
 ---
 
 ## 为什么？
 
-当对话变长，模型会耗尽上下文。多数工具直接硬截断——悄悄丢弃早期消息。**billion-context** 给模型一个 `compress` 工具：由 LLM 决定**何时**、**压缩什么**，写成高保真摘要，保留关键细节（文件路径、决策、错误信息）的同时回收上下文空间。
+当对话变长，模型会耗尽上下文。多数工具直接硬截断——悄悄丢弃早期消息。**dsh-proactive-compaction** 给模型一个 `compress` 工具：由 LLM 决定**何时**、**压缩什么**，写成高保真摘要，保留关键细节（文件路径、决策、错误信息）的同时回收上下文空间。
 
-与 DSH 内置的自动压缩（用自动生成的摘要替换一段范围）不同，billion-context：
+与 DSH 内置的自动压缩（用自动生成的摘要替换一段范围）不同，dsh-proactive-compaction：
 
 - **模型驱动** —— 摘要由模型自己书写，没有第二次 LLM 摘要调用
 - **默认只建议、不强令** —— 自动策略默认只 *nudge*（提醒），是否压缩、何时压缩由模型决定（默认行为下唯一的例外：provider 确认的上下文超窗会让引擎自己抢救一次——见配置表的 `maxOverflowRetries`）。可用 `forceCompress: tools-only` 开启可选强指令档：nudge 触发后若模型未响应，从下一步起追加一条**恒定强指令**要求立即压缩（工具列表完全不变、prompt 尾部 KV 缓存可复用），压缩成功落地即解除（见配置表与设计文档）
@@ -51,7 +52,7 @@
 - **长任务稳得住** —— 每一步都接着前面的成果走，关键结论持续可用、不断叠加，超长任务更容易跑完
 - **上下文始终精简** —— 每次请求都只用少量、精炼的上下文，只保留关键信息；不做大段统一压缩，细节不随之衰失，token 消耗自然更低
 
-本插件把 ACP 带到 DeepSeek Harness：压缩内核（[acp-kernel](https://github.com/ranxianglei/acp-kernel)，自 v0.5.0 起**内置于本仓 `kernel/`**）原样复用，适配层则针对 DSH 的 durable-surface 模型独立实现——经过验证的映射关系见 [docs](https://github.com/JiewiW/billion-context/tree/main/docs)。默认行为的设计基线来自 [billion-context-pi](https://github.com/ranxianglei/billion-context-pi)（Pi 编码代理适配器）。
+本插件把「模型自主压缩」带到 DeepSeek Harness：压缩内核（[acp-kernel](https://github.com/ranxianglei/acp-kernel)，自 v0.5.0 起**内置于本仓 `kernel/`**）原样复用，适配层则针对 DSH 的 durable-surface 模型独立实现——经过验证的映射关系见 [docs](https://github.com/JiewiW/dsh-proactive-compaction/tree/main/docs)。默认行为的设计基线来自 [billion-context-pi](https://github.com/ranxianglei/billion-context-pi)（Pi 编码代理适配器）。
 
 ## 安装
 
@@ -65,7 +66,7 @@
 在 DSH 的插件商店里点安装，或命令行执行：
 
 ```bash
-dsh plugin --profile web add billion-context
+dsh plugin --profile web add dsh-proactive-compaction
 ```
 
 命令内部会装包并把本包的 bundle 补丁（[cordis.patch.yml](cordis.patch.yml)）自动挂进该 profile 的层栈。补丁做了两件事：
@@ -94,7 +95,7 @@ dsh plugin --profile web add billion-context
 **方式二：纯 `npm install`（只装包，需要手写组合行）。**
 
 ```bash
-npm install billion-context
+npm install dsh-proactive-compaction
 ```
 
 这只把包装进你的项目/全局，**不会**触碰任何 profile——请按下方「两种生效范围与自定义」手写组合行，引擎才会挂载。
@@ -102,7 +103,7 @@ npm install billion-context
 **git 源安装（`github:` 规格，插件商店展示的形态）。** 预构建产物 `dist/` 已提交到仓库，从 git 源安装同样开箱即用——**无需任何构建步骤**，pnpm 11 默认拦截构建脚本（`allowBuilds`）的机制对这个包不构成障碍：
 
 ```bash
-dsh plugin --profile web add github:JiewiW/billion-context#v0.2.29
+dsh plugin --profile web add github:JiewiW/dsh-proactive-compaction#v0.2.29
 ```
 
 建议带 `#<tag>` 安装，拿到与对应 npm 版本完全一致的产物；不带 ref 则装默认分支的最新构建。只有 clone 仓库自行从源码构建（`npm run build`）才需要放行构建。背景与方案取舍见 [docs/git-source-install-design.md](docs/git-source-install-design.md)（issue #92）。
@@ -115,7 +116,7 @@ dsh plugin --profile web add github:JiewiW/billion-context#v0.2.29
 
 ```yaml
 - id: compaction-acp
-  name: 'billion-context'
+  name: 'dsh-proactive-compaction'
   config:
     modelContextLimit: 128000   # 可选；省略时自动探测模型真实窗口（回退 128000）
 ```
@@ -132,7 +133,7 @@ dsh plugin --profile web add github:JiewiW/billion-context#v0.2.29
 
 - insert:
     - id: compaction-acp
-      name: 'billion-context'
+      name: 'dsh-proactive-compaction'
       config:
         modelContextLimit: 128000   # 可选；省略时自动探测模型真实窗口（回退 128000）
 ```
@@ -182,7 +183,7 @@ compaction-acp:
 
 # 再插入本引擎
 - id: compaction-acp
-  name: 'billion-context'
+  name: 'dsh-proactive-compaction'
   config:
     modelContextLimit: 128000   # 可选；省略时自动探测模型真实窗口（回退 128000）
 ```
@@ -227,7 +228,7 @@ DSH 的每个模型请求都派生自其 append-only 会话日志（*surface*）
 
 - **摘要标源（模型自写摘要的框架行）**：每条压缩摘要在写入时前置 `[Model-written summary — not user words; re-verify any obligations before relying on them]`——同时写进持久化摘要事件与其 checkpoint 节点（同一份文本），投影路径对旧块幂等补框。目的：阻止模型把摘要里的义务句当成用户原话直接执行。
 - **nudge 携带完整压缩指导（v0.5.2 恢复）**：每条 nudge 正文含 `HOW TO COMPRESS` / `KEEP VERBATIM` 指导 + 上下文分解 + 范围表——旧的"瘦身 nudge"（摘除指导段、只留框架）已撤销：真实长会话里固定前缀系统提示会在压缩后被稀释，模型看不到如何压缩而退化到丢信息的原生压缩。仅 `Compression Philosophy` 仍留在系统提示（默认 nudge 模板无该槽）。设计背景：[docs/injection-governance-design.md](docs/injection-governance-design.md)。
-- **尚未实现的能力 — `acp_rule`（永久规则层）**：`billion-context-pi` 提供第五个模型工具 `acp_rule`（opt-in：`"rules": true`），用于在对话中途登记**能穿越压缩**的原则级提醒。本插件尚未包含它。**内核侧阻塞已解除**：本仓 pin 已升到 acp-kernel **0.0.101**，其入口已导出完整规则 API（`RULE_TOOL_NAME` / `addRule` / `removeRule` / `clearRules` / `formatRulesForPrompt` / `formatRulesList` / `resolveRuleLimits`，来自 `dist/rules.js`），以及 `RuleRecord` / `RulesConfig` 类型与 state 里的 `rules` / `nextRuleId` 字段——剩下的是移植工作本身（第五工具 + `config.rules` 接线），不再是「没有可接的内核接口」。移植计划见 [issue #189](https://github.com/JiewiW/billion-context/issues/189)（文档兜底 → pin bump → 用内核 API 接第五工具）。过渡期变通：长期约定写入 AGENTS.md（注入行受屏障/pin 机制保护，天然穿越压缩），或经 `config.prompts.systemPrompt` 静态注入——两者都不支持会话中途登记/列举/撤销规则。
+- **尚未实现的能力 — `acp_rule`（永久规则层）**：`billion-context-pi` 提供第五个模型工具 `acp_rule`（opt-in：`"rules": true`），用于在对话中途登记**能穿越压缩**的原则级提醒。本插件尚未包含它。**内核侧阻塞已解除**：本仓 pin 已升到 acp-kernel **0.0.101**，其入口已导出完整规则 API（`RULE_TOOL_NAME` / `addRule` / `removeRule` / `clearRules` / `formatRulesForPrompt` / `formatRulesList` / `resolveRuleLimits`，来自 `dist/rules.js`），以及 `RuleRecord` / `RulesConfig` 类型与 state 里的 `rules` / `nextRuleId` 字段——剩下的是移植工作本身（第五工具 + `config.rules` 接线），不再是「没有可接的内核接口」。移植计划见 [issue #189](https://github.com/JiewiW/dsh-proactive-compaction/issues/189)（文档兜底 → pin bump → 用内核 API 接第五工具）。过渡期变通：长期约定写入 AGENTS.md（注入行受屏障/pin 机制保护，天然穿越压缩），或经 `config.prompts.systemPrompt` 静态注入——两者都不支持会话中途登记/列举/撤销规则。
 
 ## 依赖与致谢
 
@@ -240,7 +241,9 @@ DSH 的每个模型请求都派生自其 append-only 会话日志（*surface*）
 | **[opencode-acp](https://github.com/ranxianglei/opencode-acp)** | [ranxianglei](https://github.com/ranxianglei) | ACP（"模型决定何时压缩、压缩什么"）设计的源头 |
 | **[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)** | DeepSeek AI | 本项目所扩展的宿主平台（compaction 能力接缝、agent preset、持久化会话日志） |
 
-本项目的压缩内核来自 `acp-kernel`（自 v0.5.0 起内置于 `kernel/`，构建时经 tsup 内联；此前为固定版本的外部依赖）；默认行为的设计基线来自 `billion-context-pi`。DSH 适配层——会话事件投影、持久化表面事务、模型工具、nudge、配置、宿主状态帧——为本仓库原创，并在本仓库独立维护。上述项目版权与许可归其各自作者所有；本项目的许可条款见 [LICENSE](LICENSE)。
+本项目的压缩内核来自 `acp-kernel`（自 v0.5.0 起内置于 `kernel/`，构建时经 tsup 内联；此前为固定版本的外部依赖）；默认行为的设计基线来自 `billion-context-pi`。DSH 适配层——会话事件投影、持久化表面事务、模型工具、nudge、配置、宿主状态帧——为本仓库原创，并在本仓库独立维护。上述项目版权与许可归其各自作者所有；内联进 `dist/` 的内核随包附带许可证原文 [LICENSE-acp-kernel](LICENSE-acp-kernel) 与出处说明 [NOTICE](NOTICE)；本项目的许可条款见 [LICENSE](LICENSE)。
+
+**代码构成**（便于判断来源）：`kernel/` 约 2.6 万行（acp-kernel 原样内置），`src/` 约 0.96 万行（DSH 适配层，本仓原创）。
 
 ## 配置
 
@@ -307,7 +310,7 @@ ref capacity exhausted: cannot allocate beyond m99999
 - **压缩救不回**：报错在任何压缩决策之前抛出，`compress` 工具自己也走同一条路径；
 - **重启 dsh 也救不回**：内核状态是纯内存态、不落盘，重启后第一轮就要为整条日志从头重新编号——日志已超过约 10 万条消息级事件时当场再次撞限。
 
-也就是说，在 0.0.101 之前的内核上，对本插件而言**「日志超过约 10 万条消息级事件 = 该会话在 ACP 下永久不可用」是硬墙**。正解是内核把引用位宽从 5 位放宽到 7 位：已在 [acp-kernel#483](https://github.com/ranxianglei/acp-kernel/issues/483) 提请并在 **0.0.101** 发布（追踪见 [docs/upstream-tracker.md](docs/upstream-tracker.md)，issue [#187](https://github.com/JiewiW/billion-context/issues/187) 已 resolved）。
+也就是说，在 0.0.101 之前的内核上，对本插件而言**「日志超过约 10 万条消息级事件 = 该会话在 ACP 下永久不可用」是硬墙**。正解是内核把引用位宽从 5 位放宽到 7 位：已在 [acp-kernel#483](https://github.com/ranxianglei/acp-kernel/issues/483) 提请并在 **0.0.101** 发布（追踪见 [docs/upstream-tracker.md](docs/upstream-tracker.md)，issue [#187](https://github.com/JiewiW/dsh-proactive-compaction/issues/187) 已 resolved）。
 
 **处置**：
 

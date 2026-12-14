@@ -1,0 +1,25 @@
+dsh-proactive-compaction
+Copyright (c) 2026 dsh-proactive-compaction contributors
+Licensed under the MIT License (see LICENSE).
+
+---
+
+This package bundles third-party code.
+
+acp-kernel — framework-agnostic context-compression engine
+Copyright (c) 2026 ranxianglei
+Licensed under the MIT License (see LICENSE-acp-kernel).
+https://github.com/ranxianglei/acp-kernel
+
+The engine is vendored verbatim under `kernel/` and inlined into
+`dist/index.js` at build time (tsup `noExternal`), so this package's
+distribution contains substantial portions of acp-kernel.
+
+Design baseline: billion-context-pi (ranxianglei, MIT),
+https://github.com/ranxianglei/billion-context-pi
+ACP design origin: opencode-acp (ranxianglei, MIT),
+https://github.com/ranxianglei/opencode-acp
+
+The DeepSeek Harness adapter — session-event projection, durable-surface
+transactions, model tools, nudging, settings, host-state frames — is original
+work maintained in this repository.

@@ -35,7 +35,7 @@
    * 分析器必须与运行时逐条对齐，否则会把引擎实际可压的族报成屏障、把引擎
    * 实际保护的用户帧报成可压。这些表是纯名单，不引入任何语义推断。
    */
-  var METADATA_PLUGINS = { 'acp-nudge': true, 'billion-context': true }
+  var METADATA_PLUGINS = { 'acp-nudge': true, 'dsh-proactive-compaction': true, 'billion-context': true }
   var REAL_CONTENT_PLUGINS = {
     '@deepseek-ai/dsh-system-prompt': true,
     'user-approval': true,
@@ -473,7 +473,7 @@
     return {
       schemaVersion: SCHEMA_VERSION,
       generatedAt: new Date().toISOString(),
-      generator: 'billion-context/scripts/compressibility-core.cjs',
+      generator: 'dsh-proactive-compaction/scripts/compressibility-core.cjs',
       input: {
         name: meta.name || null,
         path: meta.path || null,

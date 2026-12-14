@@ -318,8 +318,8 @@ test('engine-written durable rows round-trip through the released JSONL codec', 
   assert.deepEqual(pruneData.shadowedSeqs, [5, 11])
   const tombstone = rowAt(rows, 13, 'user/message')
   assert.deepEqual(userSource(tombstone), {
-    kind: 'plugin:billion-context',
-    plugin: 'billion-context',
+    kind: 'plugin:dsh-proactive-compaction',
+    plugin: 'dsh-proactive-compaction',
     form: 'all',
   })
   assert.deepEqual((tombstone.surfaceOp ?? null), { op: 'replace', startSeq: 5, endSeq: 11 })

@@ -159,7 +159,7 @@ async function preStep(root: Context, agent: Agent): Promise<StepDecision> {
 function forceInstructions(decision: StepDecision): string[] {
   return (decision.messages ?? [])
     // `form: 'all'` is this row's declared prune contract (docs/form-spec.md).
-    .filter((m) => m.source?.form === 'all' && m.source?.kind === 'plugin:billion-context')
+    .filter((m) => m.source?.form === 'all' && m.source?.kind === 'plugin:dsh-proactive-compaction')
     .flatMap((m) => (m.content ?? []).filter((b) => b.type === 'text').map((b) => b.text ?? ''))
 }
 
@@ -419,7 +419,7 @@ test('FC-9: the engine\'s own injected rows declare a legal form tag (docs/form-
     // listener order is load-bearing), so both rows are checked at their source.
     const forcedStep = await preStep(host.root, scoped.agent)
     const ours = [...(nudgeStep.messages ?? []), ...(forcedStep.messages ?? [])].filter(
-      (m) => String(m.source?.kind ?? '').startsWith('plugin:billion-context')
+      (m) => String(m.source?.kind ?? '').startsWith('plugin:dsh-proactive-compaction')
         || String(m.source?.kind ?? '') === 'plugin:acp-nudge',
     )
     assert.ok(ours.length >= 2, 'the nudge and the force instruction must both be injected')
@@ -431,7 +431,7 @@ test('FC-9: the engine\'s own injected rows declare a legal form tag (docs/form-
     }
     const nudgeRow = ours.find((m) => m.source?.kind === 'plugin:acp-nudge')
     assert.equal(nudgeRow?.source?.form, 'all', 'acp-nudge frames are one-shot: every copy is disposable')
-    const forceRow = ours.find((m) => m.source?.kind === 'plugin:billion-context')
+    const forceRow = ours.find((m) => m.source?.kind === 'plugin:dsh-proactive-compaction')
     assert.equal(forceRow?.source?.form, 'all', 'the force instruction is re-appended each step: every copy is disposable')
     const forceText = (forceRow?.content ?? []).filter((b) => b.type === 'text').map((b) => b.text ?? '').join('')
     assert.match(forceText, /COMPRESSION STILL REQUIRED/u, 'the force row must be the stable strong instruction')

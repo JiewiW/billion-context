@@ -8,7 +8,7 @@
  * Mirrors billion-context-pi's `projectMessage`/`entriesToCoreMessages`
  * against DSH event shapes (see V-verification: SurfaceEventType =
  * 'user/message' | 'assistant/message' | 'tool/result').
- * @module billion-context-pi-dsh/messages
+ * @module dsh-proactive-compaction/messages
  */
 
 import type { CoreMessage, MessageProvenance } from 'acp-kernel'
@@ -36,7 +36,11 @@ import { claimSplicedEvent, eventAlreadyTraced, messageAlreadyTraced, traceEnabl
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     acpNudge: { kind: 'plugin:acp-nudge' }
-    acpPrune: { kind: 'plugin:billion-context' }
+    acpPrune: { kind: 'plugin:dsh-proactive-compaction' }
+    // Sessions written before the rename carry the old producer identity. The
+    // read paths below (isAmbientRow / METADATA_PLUGINS) accept both so an
+    // existing log keeps classifying its own frames.
+    acpPruneLegacy: { kind: 'plugin:billion-context' }
     // V4 checkpoint producer kind (issue #181): emitted by checkpointSourceFor
     // when the resolved dsh-compaction copy predates the host's v4 writer and
     // its wrapper-shaped compactCheckpointSource() output is normalized.
@@ -255,7 +259,7 @@ export function ambientTurnOfText(text: string): number | null {
 }
 
 /**
- * True for a host-state frame row: engine-authored (`plugin:billion-context`,
+ * True for a host-state frame row: engine-authored (`plugin:dsh-proactive-compaction`,
  * classified `metadata`, so it never wins user-turn protection and never reads
  * as the user speaking) AND carrying the marker. Both conditions matter: the
  * same plugin name also stamps compress-pair replacement stubs, which are NOT
@@ -267,7 +271,12 @@ export function isAmbientRow(event: SessionEvent): boolean {
   if (source === undefined) return false
   const kind = source.kind
   const plugin = typeof source.plugin === 'string' ? source.plugin : undefined
-  const ours = kind === 'plugin:billion-context' || (kind === 'plugin' && plugin === 'billion-context')
+  const ours =
+    kind === 'plugin:dsh-proactive-compaction' ||
+    (kind === 'plugin' && plugin === 'dsh-proactive-compaction') ||
+    // Pre-rename sessions: the frame was stamped under the old identity.
+    kind === 'plugin:billion-context' ||
+    (kind === 'plugin' && plugin === 'billion-context')
   if (!ours) return false
   return extractEventText(event).startsWith(AMBIENT_FRAME_PREFIX)
 }
@@ -679,7 +688,8 @@ export type SurfaceEventClass = 'real' | 'metadata' | 'checkpoint' | 'instructio
 /** Plugin names the engine itself authors — safe to fold into real segments. */
 export const METADATA_PLUGINS: ReadonlySet<string> = new Set([
   'acp-nudge', // nudge echo (src/nudge.ts)
-  'billion-context', // compress-pair replacement stub (src/region.ts)
+  'dsh-proactive-compaction', // compress-pair replacement stub (src/region.ts)
+  'billion-context', // same stub in pre-rename sessions — kept readable
 ])
 
 /**

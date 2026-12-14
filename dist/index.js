@@ -1,3 +1,5 @@
+/*! dsh-proactive-compaction | MIT | contains acp-kernel (c) 2026 ranxianglei, MIT — see NOTICE */
+
 // src/index.ts
 import {
   CompactionEngine,
@@ -9588,7 +9590,8 @@ function isAmbientRow(event) {
   if (source === void 0) return false;
   const kind = source.kind;
   const plugin = typeof source.plugin === "string" ? source.plugin : void 0;
-  const ours = kind === "plugin:billion-context" || kind === "plugin" && plugin === "billion-context";
+  const ours = kind === "plugin:dsh-proactive-compaction" || kind === "plugin" && plugin === "dsh-proactive-compaction" || // Pre-rename sessions: the frame was stamped under the old identity.
+  kind === "plugin:billion-context" || kind === "plugin" && plugin === "billion-context";
   if (!ours) return false;
   return extractEventText(event).startsWith(AMBIENT_FRAME_PREFIX);
 }
@@ -9797,8 +9800,10 @@ function checkpointCompactionIdOf(event) {
 var METADATA_PLUGINS = /* @__PURE__ */ new Set([
   "acp-nudge",
   // nudge echo (src/nudge.ts)
-  "billion-context"
+  "dsh-proactive-compaction",
   // compress-pair replacement stub (src/region.ts)
+  "billion-context"
+  // same stub in pre-rename sessions — kept readable
 ]);
 var REAL_CONTENT_PLUGINS = /* @__PURE__ */ new Set([
   "@deepseek-ai/dsh-system-prompt",
@@ -10314,7 +10319,7 @@ function assertNoActiveCompaction(events) {
     else if (event.type === "compaction/end") active = false;
   }
   if (active) {
-    console.warn("billion-context: clearing stale compaction flag \u2014 found a compaction/start with no matching compaction/end");
+    console.warn("dsh-proactive-compaction: clearing stale compaction flag \u2014 found a compaction/start with no matching compaction/end");
   }
 }
 function anchorsRangeEdge(session, seq) {
@@ -10337,7 +10342,7 @@ function anchorsRangeEdge(session, seq) {
 var AlreadyCompressedRangeError = class extends Error {
   constructor(start, end, coveringBlockIds2) {
     super(
-      `billion-context: seq ${start}..${end} already compressed \u2014 no live content remains in that span`
+      `dsh-proactive-compaction: seq ${start}..${end} already compressed \u2014 no live content remains in that span`
     );
     this.start = start;
     this.end = end;
@@ -10373,7 +10378,7 @@ function resolveSurfaceRange(session, start, end) {
     const stale = recoverStaleRange(session, start, end);
     if (stale.kind === "unresolvable") {
       throw new Error(
-        `billion-context: seq ${start}..${end} not in the current surface \u2014 edge seq ${stale.failedEdge} is not in this session's log. Surface seqs are sparse message nodes (only user/message, assistant/message, tool/result events); consult acp_status for the current surface range`
+        `dsh-proactive-compaction: seq ${start}..${end} not in the current surface \u2014 edge seq ${stale.failedEdge} is not in this session's log. Surface seqs are sparse message nodes (only user/message, assistant/message, tool/result events); consult acp_status for the current surface range`
       );
     }
     if (stale.kind === "already-compressed") {
@@ -10386,12 +10391,12 @@ function resolveSurfaceRange(session, start, end) {
     requestedEndIdx = nodes.indexOf(end);
     if (requestedStartIdx < 0 || requestedEndIdx < 0) {
       throw new Error(
-        `billion-context: seq ${start}..${end} not in the current surface \u2014 consult acp_status for the current surface range`
+        `dsh-proactive-compaction: seq ${start}..${end} not in the current surface \u2014 consult acp_status for the current surface range`
       );
     }
   }
   if (requestedStartIdx > requestedEndIdx) {
-    throw new Error(`billion-context: reversed range ${start}..${end}`);
+    throw new Error(`dsh-proactive-compaction: reversed range ${start}..${end}`);
   }
   const cleanBefore = (index) => {
     const node = nodes[index];
@@ -10420,7 +10425,7 @@ function resolveSurfaceRange(session, start, end) {
   }
   if (recovered) {
     throw new Error(
-      `billion-context: no tool-pairing-balanced live remainder around seq ${start}..${end} \u2014 narrow the range or consult acp_status for the current surface`
+      `dsh-proactive-compaction: no tool-pairing-balanced live remainder around seq ${start}..${end} \u2014 narrow the range or consult acp_status for the current surface`
     );
   }
   startIdx = requestedStartIdx;
@@ -10435,7 +10440,7 @@ function resolveSurfaceRange(session, start, end) {
     return { start: nodes[startIdx], end: nodes[endIdx] };
   }
   throw new Error(
-    `billion-context: no tool-pairing-balanced range around seq ${start}..${end} \u2014 narrow the range or consult acp_status for the current surface`
+    `dsh-proactive-compaction: no tool-pairing-balanced range around seq ${start}..${end} \u2014 narrow the range or consult acp_status for the current surface`
   );
 }
 function shadowedSeqsOf(session, start, end) {
@@ -10486,17 +10491,17 @@ function runCompactionTransaction(session, input) {
   const writeStartIdx = surfaceNodes.indexOf(input.start);
   const writeEndIdx = surfaceNodes.indexOf(input.end);
   if (writeStartIdx >= 0 && writeEndIdx >= 0 && writeStartIdx > writeEndIdx) {
-    throw new Error(`billion-context: reversed range ${input.start}..${input.end}`);
+    throw new Error(`dsh-proactive-compaction: reversed range ${input.start}..${input.end}`);
   }
   if (eventAtOf(session, input.start) === void 0 || eventAtOf(session, input.end) === void 0) {
     const failedEdge = eventAtOf(session, input.start) === void 0 ? input.start : input.end;
     throw new Error(
-      `billion-context: seq ${input.start}..${input.end} not in the current surface \u2014 edge seq ${failedEdge} is not in this session's log. Surface seqs are sparse message nodes (only user/message, assistant/message, tool/result events); consult acp_status for the current surface range`
+      `dsh-proactive-compaction: seq ${input.start}..${input.end} not in the current surface \u2014 edge seq ${failedEdge} is not in this session's log. Surface seqs are sparse message nodes (only user/message, assistant/message, tool/result events); consult acp_status for the current surface range`
     );
   }
   if (!isExactSurfaceSpan(session, input.start, input.end, input.shadowedSeqs)) {
     throw new Error(
-      `billion-context: seq ${input.start}..${input.end} is not an exact current surface span \u2014 its edges are no longer on the surface or the declared shadowedSeqs do not match the live slice. Nothing was written; consult acp_status for the current surface range`
+      `dsh-proactive-compaction: seq ${input.start}..${input.end} is not an exact current surface span \u2014 its edges are no longer on the surface or the declared shadowedSeqs do not match the live slice. Nothing was written; consult acp_status for the current surface range`
     );
   }
   try {
@@ -10536,7 +10541,7 @@ function runCompactionTransaction(session, input) {
     try {
       session.append("compaction/end", { compactionId, turn });
     } catch (compensateError) {
-      console.warn("billion-context: failed to write a compensating compaction/end", compensateError);
+      console.warn("dsh-proactive-compaction: failed to write a compensating compaction/end", compensateError);
     }
     throw error;
   }
@@ -10642,7 +10647,7 @@ function hideSurfaceSeqs(session, seqs, text, priceEvent = hostPriceEvent) {
   const end = seqs[seqs.length - 1];
   if (!isExactSurfaceSpan(session, start, end, seqs)) {
     throw new Error(
-      `billion-context: cannot prune seqs ${seqs.join(", ")} \u2014 they do not name an exact current surface span. Nothing was written; consult acp_status for the current surface range`
+      `dsh-proactive-compaction: cannot prune seqs ${seqs.join(", ")} \u2014 they do not name an exact current surface span. Nothing was written; consult acp_status for the current surface range`
     );
   }
   let shadowedTokenCount = 0;
@@ -10661,7 +10666,7 @@ function hideSurfaceSeqs(session, seqs, text, priceEvent = hostPriceEvent) {
     // V4 producer kind (issue #163): DSH ≥0.1.7's V4 admission rejects the
     // legacy wrapper `{ kind: 'plugin', plugin: … }`; `plugin:<name>` is what
     // the host's own V3→V4 migration emits and is accepted by 0.1.5 too.
-    source: { kind: "plugin:billion-context", plugin: "billion-context", form: "all" }
+    source: { kind: "plugin:dsh-proactive-compaction", plugin: "dsh-proactive-compaction", form: "all" }
   }), {
     surfaceOp: { op: "replace", startSeq: start, endSeq: end },
     sourceEventSeqs: [...seqs]
@@ -11710,7 +11715,7 @@ function textOutput() {
 }
 function requireAgent(exec) {
   if (exec.agent === void 0) {
-    throw new Error("billion-context: tool requires an agent execution context");
+    throw new Error("dsh-proactive-compaction: tool requires an agent execution context");
   }
   return exec.agent;
 }
@@ -11785,7 +11790,7 @@ function parseSeq(value) {
   const text = String(value).split("#")[0].trim();
   const seq = Number(text);
   if (!Number.isInteger(seq) || seq < 0) {
-    throw new Error(`billion-context: invalid seq "${String(value)}" \u2014 use a surface seq like 295`);
+    throw new Error(`dsh-proactive-compaction: invalid seq "${String(value)}" \u2014 use a surface seq like 295`);
   }
   return seq;
 }
@@ -11816,7 +11821,7 @@ function parseBoundary2(value, byRef, session) {
     const seq2 = summarySeqOfKernelBlock(session, text);
     if (seq2 === null) {
       throw new Error(
-        `billion-context: block "${text}" is not an active block \u2014 run acp_status for the live block ids (a block-id boundary distills that block, tier 2/3)`
+        `dsh-proactive-compaction: block "${text}" is not an active block \u2014 run acp_status for the live block ids (a block-id boundary distills that block, tier 2/3)`
       );
     }
     return seq2;
@@ -11827,13 +11832,13 @@ function parseBoundary2(value, byRef, session) {
   const raw = byRef[ref];
   if (raw === void 0) {
     throw new Error(
-      `billion-context: mN "${text}" not found on the current surface \u2014 re-run acp_status for fresh refs (the surface may have moved)`
+      `dsh-proactive-compaction: mN "${text}" not found on the current surface \u2014 re-run acp_status for fresh refs (the surface may have moved)`
     );
   }
   const seq = Number(String(raw).split("#")[0]);
   if (!Number.isInteger(seq) || seq < 0) {
     throw new Error(
-      `billion-context: mN "${text}" maps to a non-seq id "${raw}" \u2014 re-run acp_status`
+      `dsh-proactive-compaction: mN "${text}" maps to a non-seq id "${raw}" \u2014 re-run acp_status`
     );
   }
   return seq;
@@ -12104,7 +12109,7 @@ async function handleCompress(env, args, exec) {
     const endRef = endBlockRef ?? edgeRefForSeq(session, byRaw, resolved.end, "end", resolved.start);
     if (startRef === void 0 || endRef === void 0) {
       throw new Error(
-        `billion-context: seq ${resolved.start}..${resolved.end} has no assigned ref \u2014 the range must be on the current surface (run acp_status for the live seq list)`
+        `dsh-proactive-compaction: seq ${resolved.start}..${resolved.end} has no assigned ref \u2014 the range must be on the current surface (run acp_status for the live seq list)`
       );
     }
     if (startBlockRef == null && endBlockRef == null) {
@@ -13258,7 +13263,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
       try {
         engine.onSettingsChanged(prev, next);
       } catch (error) {
-        this.ctx.logger.warn(`billion-context: applying settings change failed: ${String(error)}`);
+        this.ctx.logger.warn(`dsh-proactive-compaction: applying settings change failed: ${String(error)}`);
       }
     };
     this.resyncSettings = applySettings;
@@ -13298,7 +13303,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
             const rows = service.describe.call(service);
             if (!rows.some((row) => String(row.ns) === ACP_SETTINGS_NAMESPACE)) {
               this.ctx.logger.warn(
-                'billion-context: SettingsForms is present but no profile entry named "compaction-acp" is visible \u2014 the six knobs keep their composition values; /acp-prune config needs a composition row with that id (the bundle install provides it)'
+                'dsh-proactive-compaction: SettingsForms is present but no profile entry named "compaction-acp" is visible \u2014 the six knobs keep their composition values; /acp-prune config needs a composition row with that id (the bundle install provides it)'
               );
             }
           } catch {
@@ -13306,7 +13311,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
           return detachSettings;
         }
         this.ctx.logger.warn(
-          "billion-context: host settings service speaks neither installSection (dsh-settings <= 0.1.6) nor SettingsForms describe/update/replace (>= 0.1.7) \u2014 the compaction-acp settings section is unavailable; the six knobs keep their composition values"
+          "dsh-proactive-compaction: host settings service speaks neither installSection (dsh-settings <= 0.1.6) nor SettingsForms describe/update/replace (>= 0.1.7) \u2014 the compaction-acp settings section is unavailable; the six knobs keep their composition values"
         );
         return void 0;
       });
@@ -13380,7 +13385,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
     ctx.on("session/event", (session, event) => {
       if (event.type === "compaction/summary" && this.forceCompressSessions.has(session.id)) {
         this.releaseForceCompress(session.id);
-        ctx.logger.info(`billion-context: forceCompress escalation cleared for session ${session.id} \u2014 compress succeeded`);
+        ctx.logger.info(`dsh-proactive-compaction: forceCompress escalation cleared for session ${session.id} \u2014 compress succeeded`);
       }
       if (event.type === "assistant/message") {
         const overflowAgent = this.overflowSessions.get(session);
@@ -13394,7 +13399,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
       if (typeof callId !== "string" || !this.compressCallIdsToHide.has(callId)) return;
       this.compressCallIdsToHide.delete(callId);
       deferCompressPairHide(session, callId, event.seq, (error) => {
-        ctx.logger.warn(`billion-context: hide compress call/result pair failed: ${String(error)}`);
+        ctx.logger.warn(`dsh-proactive-compaction: hide compress call/result pair failed: ${String(error)}`);
       });
     });
     ctx.on("agent/pre-step", async (payload, next) => {
@@ -13422,7 +13427,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
         this.emergencyNudges,
         () => {
           ctx.logger.warn(
-            `billion-context: emergency nudge suppressed \u2014 per-turn budget of ${EMERGENCY_NUDGE_MAX_PER_TURN} spent (session ${payload.agent.session.id}); pressure is still above the emergency threshold`
+            `dsh-proactive-compaction: emergency nudge suppressed \u2014 per-turn budget of ${EMERGENCY_NUDGE_MAX_PER_TURN} spent (session ${payload.agent.session.id}); pressure is still above the emergency threshold`
           );
         }
       );
@@ -13454,7 +13459,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
           // disposable — the next step rebuilds it. Declaring `all` keeps our
           // own producer inside the three-tag contract instead of inventing a
           // private vocabulary the classifier would have to treat as protected.
-          source: { kind: "plugin:billion-context", plugin: "billion-context", form: "all" }
+          source: { kind: "plugin:dsh-proactive-compaction", plugin: "dsh-proactive-compaction", form: "all" }
         })]
       };
     });
@@ -13466,7 +13471,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
       try {
         body = await this.ambientProvider(payload.agent);
       } catch (error) {
-        ctx.logger.warn(`billion-context: host-state frame skipped \u2014 provider failed: ${String(error)}`);
+        ctx.logger.warn(`dsh-proactive-compaction: host-state frame skipped \u2014 provider failed: ${String(error)}`);
         return decision;
       }
       if (body === null || body.trim() === "") return decision;
@@ -13481,7 +13486,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
           content: [{ type: "text", text }],
           // 环境帧是状态快照：最新一条必须留在当前回合，旧回合的已被新快照覆盖，
           // 声明 latest 才能让投影层与内核原文保护都把它当可折叠内容。
-          source: { kind: "plugin:billion-context", plugin: "billion-context", form: "latest" }
+          source: { kind: "plugin:dsh-proactive-compaction", plugin: "dsh-proactive-compaction", form: "latest" }
         })]
       };
     });
@@ -13497,7 +13502,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
       const max = this.config.maxOverflowRetries ?? 1;
       if (retries >= max) {
         this.ctx.logger.warn(
-          `billion-context: context-overflow recovery budget spent (${max} retries) for session ${agent.session.id}; preserving the original request error`
+          `dsh-proactive-compaction: context-overflow recovery budget spent (${max} retries) for session ${agent.session.id}; preserving the original request error`
         );
         return next();
       }
@@ -13509,13 +13514,13 @@ var AcpCompactionEngine = class extends CompactionEngine {
         const message = error instanceof Error ? error.message : String(error);
         if (!signal.aborted && agent.session.surface.replaceGeneration > generation) {
           this.ctx.logger.warn(
-            `billion-context: context-overflow compaction failed after durable surface progress: ${message}; retrying from the replacement surface`
+            `dsh-proactive-compaction: context-overflow compaction failed after durable surface progress: ${message}; retrying from the replacement surface`
           );
           this.overflowRetries.set(agent, retries + 1);
           return { kind: "retry" };
         }
         this.ctx.logger.warn(
-          `billion-context: context-overflow compaction failed: ${message}; ${signal.aborted ? "cancellation prevents retry" : "preserving the original request error"}`
+          `dsh-proactive-compaction: context-overflow compaction failed: ${message}; ${signal.aborted ? "cancellation prevents retry" : "preserving the original request error"}`
         );
         return next();
       }
@@ -13531,7 +13536,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
     const systemPrompt = ctx.get("systemPrompt");
     if (systemPrompt !== void 0) {
       systemPrompt.section({
-        name: "billion-context",
+        name: "dsh-proactive-compaction",
         order: ACP_SYSTEM_PROMPT_ORDER,
         text: renderSystemPrompt(this.prompts)
       });
@@ -13543,7 +13548,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
         if (registry3 === void 0) return;
         done = true;
         registry3.section({
-          name: "billion-context",
+          name: "dsh-proactive-compaction",
           order: ACP_SYSTEM_PROMPT_ORDER,
           text: renderSystemPrompt(this.prompts)
         });
@@ -13618,7 +13623,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
       cap = probe.outputReservation;
       if (probe.contextWindow === null) {
         this.ctx.logger.warn(
-          `billion-context: context-window auto-detection failed for ${provider}/${model} \u2014 using the ${DEFAULT_CONTEXT_WINDOW} fallback (change modelContextLimit or autoModelContextLimit via /acp-prune config \u2014 or restart \u2014 to re-probe)`
+          `dsh-proactive-compaction: context-window auto-detection failed for ${provider}/${model} \u2014 using the ${DEFAULT_CONTEXT_WINDOW} fallback (change modelContextLimit or autoModelContextLimit via /acp-prune config \u2014 or restart \u2014 to re-probe)`
         );
         window = { limit: DEFAULT_CONTEXT_WINDOW, source: "default", provider, model, probeFailed: true };
         cap = null;
@@ -13642,7 +13647,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
   onSettingsChanged(prev, next) {
     const effect = describeSettingsChange(prev, next);
     for (const warning of effect.warnings) {
-      this.ctx.logger.warn(`billion-context: ${warning}`);
+      this.ctx.logger.warn(`dsh-proactive-compaction: ${warning}`);
     }
     if (effect.clearWindowCache) this.windowCache.clear();
     if (effect.clearNudgeDedup) this.lastNudgeTurn.clear();
@@ -13767,7 +13772,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
     signal?.throwIfAborted();
     throw new ManualCompactionError(
       "summary",
-      "billion-context is model-driven: use the compress tool instead of automatic summarization"
+      "dsh-proactive-compaction is model-driven: use the compress tool instead of automatic summarization"
     );
   }
 };

@@ -12,7 +12,7 @@
  * frame. What it does NOT own: the marker (src/messages.ts), the guard set
  * (src/region.ts) and the summary gate (src/tools.ts) — those all key off
  * `AMBIENT_FRAME_PREFIX`, and none of them may be re-spelled here.
- * @module billion-context/ambient
+ * @module dsh-proactive-compaction/ambient
  */
 /**
  * The slice of `ctx.jobs` this module reads, declared STRUCTURALLY on purpose:

@@ -1,8 +1,8 @@
-# billion-context — Documentation Index
+# dsh-proactive-compaction — Documentation Index
 
-[English](./README.md) · [简体中文](../README.md) · [项目主页](https://github.com/JiewiW/billion-context)
+[English](./README.md) · [简体中文](../README.md) · [项目主页](https://github.com/JiewiW/dsh-proactive-compaction)
 
-> **✅ Maintained** — this is the project repository: [JiewiW/billion-context](https://github.com/JiewiW/billion-context). Bug fixes, features and releases land here. The codebase began as a fork of `ranxianglei/billion-context` in its early days; after extensive DSH-specific work the two have diverged and this is maintained as a standalone plugin.
+> **✅ Maintained** — this is the project repository: [JiewiW/dsh-proactive-compaction](https://github.com/JiewiW/dsh-proactive-compaction). Bug fixes, features and releases land here. The codebase began as a fork of `ranxianglei/billion-context` in its early days; after extensive DSH-specific work the two have diverged and this is maintained as a standalone plugin.
 
 > **⚠️ Beta** — this project (v0.5.2) and the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) are both in **public beta**: do not use in engineering / production environments.
 
@@ -48,10 +48,10 @@ src/
 
 ## 📦 Releases
 
-完整发布历史（每版的变更记录与致谢）见 [GitHub Releases](https://github.com/JiewiW/billion-context/releases) —— 仓库文档不再维护历史镜像，避免与发布页不一致。
+完整发布历史（每版的变更记录与致谢）见 [GitHub Releases](https://github.com/JiewiW/dsh-proactive-compaction/releases) —— 仓库文档不再维护历史镜像，避免与发布页不一致。
 
 ## 🔗 Quick links
 
-- Repository: [github.com/JiewiW/billion-context](https://github.com/JiewiW/billion-context)
-- npm: [billion-context](https://www.npmjs.com/package/billion-context)
+- Repository: [github.com/JiewiW/dsh-proactive-compaction](https://github.com/JiewiW/dsh-proactive-compaction)
+- npm: [dsh-proactive-compaction](https://www.npmjs.com/package/dsh-proactive-compaction)
 - Upstream: [billion-context-pi](https://github.com/ranxianglei/billion-context-pi) · [acp-kernel](https://github.com/ranxianglei/acp-kernel) · [opencode-acp](https://github.com/ranxianglei/opencode-acp) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)
