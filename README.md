@@ -8,7 +8,7 @@
 > 代码库早期源自 `ranxianglei/billion-context` 的 fork；压缩内核 [acp-kernel](https://github.com/ranxianglei/acp-kernel) 原样内置在本仓 `kernel/`（MIT，见 [NOTICE](NOTICE)），DSH 适配层为本仓原创。
 
 > **⚠️ 测试版声明——请勿用于生产环境**
-> 本项目（**v0.8.3**）仍处于开发中的测试版。[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 本身也处于**公开测试版**阶段。**请勿将两者用于工程化 / 生产环境**——预期会有破坏性变更与粗糙之处。
+> 本项目（**v0.9.0**）仍处于开发中的测试版。[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 本身也处于**公开测试版**阶段。**请勿将两者用于工程化 / 生产环境**——预期会有破坏性变更与粗糙之处。
 
 <p align="center">
 <strong>衷心感谢以下项目——请给它们一个 ⭐：</strong>
