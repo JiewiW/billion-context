@@ -83,6 +83,29 @@ window.__ModuleLoader__.load({
       detectCompressible: '按运行时口径可压',
       detectLegacy: '未审计的旧 form 拼写',
       detectNote: 'runtimeRecognition=unrecognized-legacy-form 指 form 是历史拼写且该 producer 也不在运行时审计表——这类帧引擎按 protected 屏障处理，通常是压缩池塌缩的根因；已审计的宿主 kind 会标成 audited，其可压性由 runtimeClass 决定。',
+
+      // 压缩触发参数页
+      paramsSection: '压缩触发参数',
+      paramsIntro: '这里控制插件什么时候提醒你压缩。填 0 到 1 的小数，例如 0.45 表示 45%。修改后立即生效，无需重启。“恢复默认”会清掉你改过的值。',
+      paramsGrowthNote: '注意：除了下面的百分比，插件还会根据“离上次压缩后新增了多少内容”来提醒。想少收到提醒的话，可以关掉“自动提醒”，或者把下面三个门槛都调高。',
+      paramAutoNudge: '自动提醒',
+      paramAutoNudgeHint: '关掉后插件不再主动提示压缩；你仍然可以随时自己压缩。',
+      paramMin: '起步提醒线',
+      paramMinHint: '用量达到这个比例时，开始提示你压缩。',
+      paramMax: '强提醒线',
+      paramMaxHint: '用量升到这个比例时，提示会更强烈。',
+      paramEmergency: '紧急提醒线',
+      paramEmergencyHint: '用量接近这个比例时，会发出最紧急的提示。',
+      paramPctHint: '三项要依次变大：起步 < 上限 < 紧急，否则保存不了。',
+      paramAutoModel: '自动识别上下文大小',
+      paramAutoModelHint: '开启时自动判断可用空间；关闭后使用下面手动填写的大小。',
+      paramModelLimit: '手动上下文大小',
+      paramModelLimitHint: '填一个整数；留空表示不设置。只有上面关闭自动识别时才用得到。',
+      paramBase: '默认值：{v}',
+      paramUnset: '恢复默认',
+      paramOrderError: '没有保存成功：起步线要小于上限线，上限线要小于紧急线，请改好再试。',
+      paramNumberError: '请输入 0 到 1 之间的数字。',
+      paramIntError: '请输入大于等于 1 的整数。',
     };
 
     var en = {
@@ -129,6 +152,29 @@ window.__ModuleLoader__.load({
       detectCompressible: 'compressible by runtime rules',
       detectLegacy: 'legacy forms with no runtime audit',
       detectNote: 'runtimeRecognition=unrecognized-legacy-form means the form is a legacy spelling AND the producer is not in the runtime audit tables — the engine treats those as protected barriers, usually the root cause of a collapsing compressible pool. Audited host kinds are marked audited; runtimeClass decides their foldability.',
+
+      // Compression trigger parameters
+      paramsSection: 'Compression trigger parameters',
+      paramsIntro: 'Decides when the plugin reminds you to compress. Enter a decimal from 0 to 1, e.g. 0.45 means 45%. Changes take effect immediately, no restart needed. "Reset" clears what you changed.',
+      paramsGrowthNote: 'Besides the percentages below, the plugin also reminds you based on how much new content was added since the last compression. To get fewer reminders, turn off "Auto reminder" or raise all three thresholds.',
+      paramAutoNudge: 'Auto reminder',
+      paramAutoNudgeHint: 'Off: the plugin stops reminding you to compress; you can still compress anytime yourself.',
+      paramMin: 'First reminder line',
+      paramMinHint: 'When usage reaches this share, the plugin starts reminding you to compress.',
+      paramMax: 'Strong reminder line',
+      paramMaxHint: 'When usage rises to this share, the reminder becomes stronger.',
+      paramEmergency: 'Urgent reminder line',
+      paramEmergencyHint: 'When usage nears this share, the plugin gives its most urgent reminder.',
+      paramPctHint: 'These must increase in order: first < strong < urgent, otherwise saving fails.',
+      paramAutoModel: 'Detect context size automatically',
+      paramAutoModelHint: 'On: available space is detected for you; off: use the manual size below.',
+      paramModelLimit: 'Manual context size',
+      paramModelLimitHint: 'Enter a whole number; leave blank to skip. Only used when automatic detection is off.',
+      paramBase: 'Default: {v}',
+      paramUnset: 'Reset to default',
+      paramOrderError: 'Not saved: first line must be below strong line, and strong line below urgent line. Please fix and retry.',
+      paramNumberError: 'Enter a number between 0 and 1.',
+      paramIntError: 'Enter a whole number of 1 or more.',
     };
 
     var s = {
@@ -158,7 +204,191 @@ window.__ModuleLoader__.load({
       statCard: { border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '8px', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '2px' },
       statNum: { fontSize: '18px', fontWeight: 600 },
       statLabel: { fontSize: '11px', color: 'var(--dsw-alias-label-tertiary)' },
+
+      // 参数编辑区
+      paramsBlock: { border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '8px', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '12px' },
+      paramRow: { display: 'flex', alignItems: 'center', gap: '10px', padding: '6px 0', borderBottom: '1px solid var(--dsw-alias-border-l3)' },
+      paramMain: { flex: 1, display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 },
+      numInput: { width: '92px', boxSizing: 'border-box', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '6px', padding: '5px 8px', font: 'inherit', fontSize: '13px', background: 'transparent', color: 'var(--dsw-alias-label-primary)', textAlign: 'right' },
+      baseNote: { fontSize: '11px', color: 'var(--dsw-alias-label-tertiary)' },
+      toggleBtn: { border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '6px', padding: '3px 9px', font: 'inherit', fontSize: '12px', background: 'transparent', color: 'var(--dsw-alias-label-secondary)', cursor: 'pointer', flex: 'none' },
+      errText: { fontSize: '12px', color: 'var(--dsw-alias-state-error-primary, #e5484d)', minHeight: '16px' },
     };
+
+    /**
+     * 压缩触发参数编辑区。`scope` 与白名单共用同一个 ConfigForm（同一 namespace），
+     * 所以这里的写入与白名单写入落在同一份用户配置层上。
+     * 7 个键都与运行时 schema 的 volatile 键一一对应。
+     */
+    function ParamsSection(props) {
+      var t = props.t;
+      var scope = props.scope;
+      var snap = scope.getSnapshot();
+      var value = snap.value || {};
+      var base = snap.base && typeof snap.base === 'object' ? snap.base : {};
+      var user = snap.user && typeof snap.user === 'object' ? snap.user : {};
+      var writable = snap.writable !== false;
+      // 控件显示/校验用「生效值」。volatile 键未覆盖时通常不在配置层出现，
+      // 所以按 value → base → 引擎内置默认 的顺序回退，让用户看到当前真正生效的值。
+      // 引擎默认来自 src/index.ts DEFAULT_CONFIG 与内核 nudge 默认（插件 0.9.2）。
+      var ENGINE_DEFAULT = {
+        autoNudge: true,
+        autoModelContextLimit: true,
+        nudgeMinContextLimitPct: 0.45,
+        nudgeMaxContextLimitPct: 0.70,
+        nudgeEmergencyThresholdPct: 0.85,
+        modelContextLimit: undefined,
+      };
+      var eff = {};
+      var KEYS = ['autoNudge', 'nudgeMinContextLimitPct', 'nudgeMaxContextLimitPct',
+        'nudgeEmergencyThresholdPct', 'autoModelContextLimit', 'modelContextLimit'];
+      for (var ki = 0; ki < KEYS.length; ki += 1) {
+        var kk = KEYS[ki];
+        if (value[kk] !== undefined) eff[kk] = value[kk];
+        else if (base[kk] !== undefined) eff[kk] = base[kk];
+        else eff[kk] = ENGINE_DEFAULT[kk];
+      }
+      var pair = React.useState({ message: '', busy: false, error: '' });
+      var st = pair[0];
+      var setSt = pair[1];
+
+      function fmtBase(v) {
+        if (v === undefined || v === null) return '';
+        return String(v);
+      }
+
+      // 用 mutate 写单字段（与现有白名单写同一路径风格），保留 revision fence。
+      function writeField(key, nextValue) {
+        setSt({ message: t('saving'), busy: true, error: '' });
+        var rev = scope.getSnapshot().revision;
+        scope.mutate([{ op: 'set', path: [key], value: nextValue }], rev).then(function (ok) {
+          setSt({ message: ok === false ? t('failed') : t('saved'), busy: false, error: '' });
+        }, function () {
+          setSt({ message: t('failed'), busy: false, error: '' });
+        });
+      }
+
+      function clearField(key) {
+        setSt({ message: t('saving'), busy: true, error: '' });
+        var rev = scope.getSnapshot().revision;
+        scope.mutate([{ op: 'unset', path: [key] }], rev).then(function (ok) {
+          setSt({ message: ok === false ? t('failed') : t('saved'), busy: false, error: '' });
+        }, function () {
+          setSt({ message: t('failed'), busy: false, error: '' });
+        });
+      }
+
+      // 百分比三兄弟：任一变化时校验 min<max<emergency，通过才写。
+      function writePct(key, raw) {
+        var num = Number(raw);
+        if (raw === '' || isNaN(num) || num < 0 || num > 1) {
+          setSt({ message: '', busy: false, error: t('paramNumberError') });
+          return;
+        }
+        var min = key === 'nudgeMinContextLimitPct' ? num : Number(eff.nudgeMinContextLimitPct);
+        var max = key === 'nudgeMaxContextLimitPct' ? num : Number(eff.nudgeMaxContextLimitPct);
+        var emg = key === 'nudgeEmergencyThresholdPct' ? num : Number(eff.nudgeEmergencyThresholdPct);
+        if (isNaN(min) || isNaN(max) || isNaN(emg) || !(min < max && max < emg)) {
+          setSt({ message: '', busy: false, error: t('paramOrderError') });
+          return;
+        }
+        writeField(key, num);
+      }
+
+      function writeInt(raw) {
+        if (raw === '') { clearField('modelContextLimit'); return; }
+        var num = Number(raw);
+        if (!isInteger(num) || num < 1) {
+          setSt({ message: '', busy: false, error: t('paramIntError') });
+          return;
+        }
+        writeField('modelContextLimit', num);
+      }
+
+      function isInteger(x) { return typeof x === 'number' && isFinite(x) && Math.floor(x) === x; }
+
+      function baseLine(key) {
+        // 仅当用户覆盖了该键时显示组合默认，提示“恢复默认”会回到什么值。
+        if (!(key in (snap.user || {}))) return '';
+        var b = fmtBase(base[key]);
+        return b === '' ? '' : t('paramBase', { v: b });
+      }
+
+      function boolRow(key, label, hint) {
+        var checked = eff[key] === true;
+        return React.createElement('div', { key: key, style: s.paramRow },
+          React.createElement('div', { style: s.paramMain },
+            React.createElement('span', { style: s.label }, label),
+            React.createElement('span', { style: s.fieldHint }, hint),
+            baseLine(key) ? React.createElement('span', { style: s.baseNote }, baseLine(key)) : null,
+          ),
+          React.createElement('input', {
+            type: 'checkbox', style: s.checkbox, checked: checked, disabled: !writable || st.busy,
+            onChange: function (e) { writeField(key, e.target.checked); },
+          }),
+        );
+      }
+
+      function pctRow(key, label, hint) {
+        var v = eff[key];
+        return React.createElement('div', { key: key, style: s.paramRow },
+          React.createElement('div', { style: s.paramMain },
+            React.createElement('span', { style: s.label }, label),
+            React.createElement('span', { style: s.fieldHint }, hint),
+            baseLine(key) ? React.createElement('span', { style: s.baseNote }, baseLine(key)) : null,
+          ),
+          React.createElement('input', {
+            type: 'number', step: '0.01', min: '0', max: '1',
+            style: s.numInput, disabled: !writable || st.busy,
+            defaultValue: (typeof v === 'number' ? String(v) : ''),
+            key: key + ':' + String(v),
+            onBlur: function (e) { writePct(key, e.target.value); },
+            onKeyDown: function (e) { if (e.key === 'Enter') { e.preventDefault(); writePct(key, e.target.value); } },
+          }),
+          React.createElement('button', {
+            type: 'button', style: s.toggleBtn, disabled: !writable || st.busy,
+            title: t('paramUnset'), onClick: function () { clearField(key); },
+          }, t('paramUnset')),
+        );
+      }
+
+      var limitVal = eff.modelContextLimit;
+      return React.createElement('div', { style: s.paramsBlock },
+        React.createElement('h3', { style: s.blockTitle }, t('paramsSection')),
+        React.createElement('p', { style: s.intro }, t('paramsIntro')),
+        React.createElement('p', { style: s.warn }, t('paramsGrowthNote')),
+
+        boolRow('autoNudge', t('paramAutoNudge'), t('paramAutoNudgeHint')),
+        pctRow('nudgeMinContextLimitPct', t('paramMin'), t('paramMinHint')),
+        pctRow('nudgeMaxContextLimitPct', t('paramMax'), t('paramMaxHint')),
+        pctRow('nudgeEmergencyThresholdPct', t('paramEmergency'), t('paramEmergencyHint')),
+        React.createElement('p', { style: s.hint }, t('paramPctHint')),
+
+        boolRow('autoModelContextLimit', t('paramAutoModel'), t('paramAutoModelHint')),
+        React.createElement('div', { style: s.paramRow },
+          React.createElement('div', { style: s.paramMain },
+            React.createElement('span', { style: s.label }, t('paramModelLimit')),
+            React.createElement('span', { style: s.fieldHint }, t('paramModelLimitHint')),
+            baseLine('modelContextLimit') ? React.createElement('span', { style: s.baseNote }, baseLine('modelContextLimit')) : null,
+          ),
+          React.createElement('input', {
+            type: 'number', step: '1', min: '1',
+            style: s.numInput, disabled: !writable || st.busy,
+            defaultValue: (typeof limitVal === 'number' ? String(limitVal) : ''),
+            key: 'modelContextLimit:' + String(limitVal),
+            onBlur: function (e) { writeInt(e.target.value); },
+            onKeyDown: function (e) { if (e.key === 'Enter') { e.preventDefault(); writeInt(e.target.value); } },
+          }),
+          React.createElement('button', {
+            type: 'button', style: s.toggleBtn, disabled: !writable || st.busy,
+            title: t('paramUnset'), onClick: function () { clearField('modelContextLimit'); },
+          }, t('paramUnset')),
+        ),
+
+        React.createElement('div', { style: s.errText }, st.error),
+        React.createElement('div', { style: s.status }, writable ? st.message : t('failed')),
+      );
+    }
 
     /** The section body. `scope` is a ConfigForm over the engine's namespace. */
     function WhitelistSection(props) {
@@ -269,6 +499,8 @@ window.__ModuleLoader__.load({
       }
 
       return React.createElement('div', { style: s.section },
+        React.createElement(ParamsSection, { t: t, scope: scope }),
+
         React.createElement('h3', { style: s.blockTitle }, t('title')),
         React.createElement('p', { style: s.intro }, t('intro')),
         React.createElement('p', { style: s.warn }, t('warning')),
