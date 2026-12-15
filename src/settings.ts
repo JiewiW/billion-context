@@ -74,8 +74,8 @@ export interface AcpSettings {
    * #acp-status-range: when true, acp_status replaces its full visible-message
    * range listing with the nudge's compressible-only geometry
    * (buildCompressibleSeqRanges). Protected / guarded rows are omitted entirely
-   * rather than flagged. Off by default — the status report keeps showing the
-   * whole surface unless the operator opts in.
+   * rather than flagged. On by default — the status report lists only ranges
+   * you can fold as-is; turn off to see the whole surface including protected rows.
    */
   readonly acpStatusCompressibleOnly: boolean
 }
@@ -95,7 +95,7 @@ export const SETTING_DEFAULTS = {
   autoNudge: true,
   forceCompressPlugins: [] as readonly string[],
   acpStatusProtectFlags: true,
-  acpStatusCompressibleOnly: false,
+  acpStatusCompressibleOnly: true,
 } as const
 
 /**

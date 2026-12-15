@@ -1487,7 +1487,23 @@ async function handleStatus(env: ToolEnvironment, rawArgs: StatusArgs, exec: Too
     ? { ...args, config, originalMessages: coreMessages }
     : args
   const report = buildStatusReport(turn.state, statusMessages, defaultCountTokens, reportOptions)
-  const lines = [report]
+  // #acp-status-range (方案2): a bare ⚠ is meaningless to the reader. When the
+  // flag screening is ON, append a plain-language legend spelled out ONCE per
+  // report so a flagged row is self-explanatory: what ⚠ means, why those rows
+  // cannot be folded, and the two ways out (pick an unflagged row / turn on the
+  // compressible-only switch). Kept in the host layer, not the kernel, because
+  // the switch name is DSH-specific (rule 7: kernel stays host-agnostic) and the
+  // legend must disappear together with the flags when the guard is OFF.
+  const flagLegend = [
+    '',
+    '  ⚠ = DO NOT compress this row. Its span covers protected content (a user',
+    '  message, an injected policy/skill frame, a tool call/result pair, or the',
+    '  recent protected zone), so compress() rejects it as a whole — not just',
+    '  the protected part. Only fold rows WITHOUT ⚠, or enable the',
+    '  "acp_status 只列可压区间 / only list compressible ranges" switch to have',
+    '  protected rows removed from this list entirely.',
+  ].join('\n')
+  const lines = [protectFlags ? `${report}${flagLegend}` : report]
 
   // #acp-status-range (方案1, opt-in): replace the full visible-message range
   // listing with the SAME compressible-only geometry the nudge table uses, so

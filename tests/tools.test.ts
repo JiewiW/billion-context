@@ -154,6 +154,18 @@ test('M3: acp_status uses the auto-detected window for pressure without showing 
   assert.deepEqual(modelContextLimits, [1000000], 'acp_status gives the kernel the auto-detected window, not the 128K fallback')
 })
 
+test('M3: acp_status spells out the ⚠ legend when flag screening is on, and omits it when off', async () => {
+  const session = buildTextSession(12)
+  // Default (方案2 ON): the legend must explain the bare ⚠ in plain words.
+  const on = await toolOf(makeEnv(), 'acp_status').execute({}, fakeExec(session))
+  const onText = (on as { text: string }).text
+  assert.match(onText, /⚠ = DO NOT compress this row/, 'legend present by default')
+  assert.match(onText, /rejects it as a whole/, 'legend explains why the whole row fails')
+  // Guard OFF (byte-stable legacy): no flags, so no legend either.
+  const off = await toolOf({ ...makeEnv(), acpStatusProtectFlags: false }, 'acp_status').execute({}, fakeExec(session))
+  assert.ok(!/⚠ = DO NOT compress/.test((off as { text: string }).text), 'legend gone when screening is off')
+})
+
 
 test('M3: acp_status pressure follows the probed window, not the fallback (issue #63 false alarm)', async () => {
   // Issue #63: the model tool fed the kernel the env FALLBACK window (500),

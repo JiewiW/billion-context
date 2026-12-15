@@ -93,7 +93,7 @@ The keys are `modelContextLimit`, `autoModelContextLimit`, `nudgeMinContextLimit
 | Key | Default | Effect |
 | --- | --- | --- |
 | `acpStatusProtectFlags` | `true` | Screens the `acp_status` range rows with the same rules compress applies, flagging rows that would be rejected wholesale (user turns, injected frames, tool call/result pairs) as ⚠ not foldable. Off restores the legacy unflagged listing. |
-| `acpStatusCompressibleOnly` | `false` | When on, `acp_status` lists only ranges you can fold as-is — protected user turns and injected frames disappear from the list entirely (not flagged, but invisible). **When to turn it on**: if you keep picking un-foldable ranges from `acp_status` and hitting repeated guarded rejections; keep it off if you need to see how much of your context is protected and how much space it takes. Affects only the `acp_status` range list — not nudges, not compression itself, not the per-message view. |
+| `acpStatusCompressibleOnly` | `true` | On by default: `acp_status` lists only ranges you can fold as-is — protected user turns and injected frames disappear from the list entirely (not flagged, but invisible), so you can never pick an un-foldable range. **When to turn it off**: if you need to see how much of your context is protected and how much space it takes, turn it off to get the full listing back. Affects only the `acp_status` range list — not nudges, not compression itself, not the per-message view. |
 
 Other settings go in the `config:` field of the composition line; override the bundle's default line with a `compaction-acp` entry carrying the same id:
 

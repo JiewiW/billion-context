@@ -12511,7 +12511,16 @@ async function handleStatus(env, rawArgs, exec) {
   const protectFlags = env.acpStatusProtectFlags !== false;
   const reportOptions = protectFlags ? { ...args, config, originalMessages: coreMessages } : args;
   const report = buildStatusReport(turn.state, statusMessages, defaultCountTokens, reportOptions);
-  const lines = [report];
+  const flagLegend = [
+    "",
+    "  \u26A0 = DO NOT compress this row. Its span covers protected content (a user",
+    "  message, an injected policy/skill frame, a tool call/result pair, or the",
+    "  recent protected zone), so compress() rejects it as a whole \u2014 not just",
+    "  the protected part. Only fold rows WITHOUT \u26A0, or enable the",
+    '  "acp_status \u53EA\u5217\u53EF\u538B\u533A\u95F4 / only list compressible ranges" switch to have',
+    "  protected rows removed from this list entirely."
+  ].join("\n");
+  const lines = [protectFlags ? `${report}${flagLegend}` : report];
   if (env.acpStatusCompressibleOnly === true && args.scope === "uncompressed" && (args.view ?? "ranges") === "ranges" && turn.nudge !== void 0) {
     const kernelView = {
       ranges: turn.nudge.compressibleRanges ?? [],
@@ -12624,7 +12633,7 @@ var SETTING_DEFAULTS = {
   autoNudge: true,
   forceCompressPlugins: [],
   acpStatusProtectFlags: true,
-  acpStatusCompressibleOnly: false
+  acpStatusCompressibleOnly: true
 };
 function filterSettingsEntry(entry) {
   return {
