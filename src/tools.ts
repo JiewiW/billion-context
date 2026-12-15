@@ -43,6 +43,8 @@ import {
   DEFAULT_DECOMPRESS_PAGE_CHARS,
   type ResolvedSurfaceRange,
   liveRefOf,
+  refOfSeq,
+  type KernelRangeView,
 } from './region.ts'
 import { allLogMessages, attachmentsOfEvent, buildToolCallIndex, extractEventText, isAgentInstructionsRow, isCheckpointNode, isRealUserTurn, isSkillCatalogRow, surfaceCoreMessages, surfaceEventsOf, toolCallsOf } from './messages.ts'
 import { shadowedTokensViaMeter } from './host-tokens.ts'
@@ -73,6 +75,16 @@ export interface ToolEnvironment extends KernelConfigInput {
    * degrade the command to advice text.
    */
   readonly settingsCommand?: SettingsCommandSurface
+  /**
+   * #acp-status-range: gate the kernel's protected-row screening on acp_status
+   * range rows (see settings.ts). Read live from the settings source.
+   */
+  readonly acpStatusProtectFlags?: boolean
+  /**
+   * #acp-status-range: replace the full acp_status range listing with the
+   * nudge's compressible-only geometry (see settings.ts). Read live.
+   */
+  readonly acpStatusCompressibleOnly?: boolean
 }
 
 interface TextOutput {
@@ -1463,8 +1475,52 @@ async function handleStatus(env: ToolEnvironment, rawArgs: StatusArgs, exec: Too
   // VISIBLE total — no window semantics; drilldown scope/view/tool/sort/limit
   // pass through verbatim); the engine only appends the nudge decision line,
   // the DSH Surface anchor, and — in drilldown mode — the mN-vs-seq note.
-  const report = buildStatusReport(turn.state, statusMessages, defaultCountTokens, args)
+  //
+  // #acp-status-range (方案2): the kernel's ⚠ screening was dormant because
+  // callers never passed `config`/`originalMessages`. Pass them when the operator
+  // keeps the guard ON so uncompressed range rows that would be rejected
+  // wholesale (user turns / injected frames / split pairs) carry ⚠ not foldable.
+  // `coreMessages` is the SAME array class applyCompression executes on — the
+  // #3236 contract. Screening is off when the switch is off (byte-stable legacy).
+  const protectFlags = env.acpStatusProtectFlags !== false
+  const reportOptions = protectFlags
+    ? { ...args, config, originalMessages: coreMessages }
+    : args
+  const report = buildStatusReport(turn.state, statusMessages, defaultCountTokens, reportOptions)
   const lines = [report]
+
+  // #acp-status-range (方案1, opt-in): replace the full visible-message range
+  // listing with the SAME compressible-only geometry the nudge table uses, so
+  // every row is directly foldable and protected/guarded rows never appear.
+  // Deliberately limited to the ranges drilldown — overview stays a full
+  // breakdown and the per-message view stays an inspection view.
+  if (
+    env.acpStatusCompressibleOnly === true
+    && args.scope === 'uncompressed'
+    && (args.view ?? 'ranges') === 'ranges'
+    && turn.nudge !== undefined
+  ) {
+    const kernelView: KernelRangeView = {
+      ranges: turn.nudge.compressibleRanges ?? [],
+      refs: turn.state.messageRefs,
+    }
+    const ranges = buildCompressibleSeqRanges(session, kernelView)
+    const rowLines = ranges.length === 0
+      ? ['  (no compressible ranges on the current surface)']
+      : ranges.map((r) => {
+          const startRef = refOfSeq(kernelView.refs, r.start) ?? `seq ${r.start}`
+          const endRef = refOfSeq(kernelView.refs, r.end) ?? `seq ${r.end}`
+          const range = r.count <= 1 ? startRef : `${startRef}–${endRef}`
+          return `  ${range}  (${r.count} msgs, ~${r.tokens} tokens) [tool ${r.toolPct}% | text ${100 - r.toolPct}%] — compressible only`
+        })
+    lines.splice(0, 1, [
+      'UNCOMPRESSED — compressible ranges only (protected / guarded rows are omitted, not flagged)',
+      '',
+      ...rowLines,
+      '',
+      '  Compress with: compress({ content: [{ startSeq: "<startRef>", endSeq: "<endRef>", summary }] }) — pass the mN endpoints VERBATIM.',
+    ].join('\n'))
+  }
   // Mirror upstream pi (`if (args.scope) return base`): a drilldown request
   // answers with the kernel report alone — the nudge decision line is an
   // overview concept. The Surface anchor stays in ALL modes: it is the model's

@@ -34,7 +34,7 @@ import z from '@deepseek-ai/schemastery';
  */
 export declare const ACP_SETTINGS_NAMESPACE = "compaction-acp";
 /** The six knobs exposed to the runtime settings layer. Order defines /acp-prune config listing order. */
-export declare const SETTINGS_KEYS: readonly ['modelContextLimit', 'autoModelContextLimit', 'nudgeMinContextLimitPct', 'nudgeMaxContextLimitPct', 'nudgeEmergencyThresholdPct', 'autoNudge', 'forceCompressPlugins'];
+export declare const SETTINGS_KEYS: readonly ['modelContextLimit', 'autoModelContextLimit', 'nudgeMinContextLimitPct', 'nudgeMaxContextLimitPct', 'nudgeEmergencyThresholdPct', 'autoNudge', 'forceCompressPlugins', 'acpStatusProtectFlags', 'acpStatusCompressibleOnly'];
 export type SettingsKey = (typeof SETTINGS_KEYS)[number];
 /** Resolved shape of one settings snapshot — what every consumer read returns. */
 export interface AcpSettings {
@@ -48,6 +48,21 @@ export interface AcpSettings {
     readonly autoNudge: boolean;
     /** Operator whitelist: plugins whose injected frames are FORCED compressible, overriding `source.form` (docs/form-spec.md). Empty = declare-nothing, protect-everything. */
     readonly forceCompressPlugins: readonly string[];
+    /**
+     * #acp-status-range: when true (default), acp_status range rows are screened
+     * through the same projection compress executes, so rows that would be
+     * rejected wholesale carry a ⚠ not-foldable flag. When false, the legacy
+     * unscreened listing is used (byte-stable, no flags).
+     */
+    readonly acpStatusProtectFlags: boolean;
+    /**
+     * #acp-status-range: when true, acp_status replaces its full visible-message
+     * range listing with the nudge's compressible-only geometry
+     * (buildCompressibleSeqRanges). Protected / guarded rows are omitted entirely
+     * rather than flagged. Off by default — the status report keeps showing the
+     * whole surface unless the operator opts in.
+     */
+    readonly acpStatusCompressibleOnly: boolean;
 }
 /** Input shape (everything optional — omitted keys fall back to defaults). */
 export type AcpSettingsInput = Partial<AcpSettings>;
@@ -62,6 +77,8 @@ export declare const SETTING_DEFAULTS: {
     readonly nudgeEmergencyThresholdPct: 0.85;
     readonly autoNudge: true;
     readonly forceCompressPlugins: readonly string[];
+    readonly acpStatusProtectFlags: true;
+    readonly acpStatusCompressibleOnly: false;
 };
 /**
  * The subset of `AcpConfig` the settings layer may see. Declared structurally
@@ -76,6 +93,8 @@ export interface AcpSettingsCompositionEntry {
     readonly nudgeEmergencyThresholdPct?: number;
     readonly autoNudge?: boolean;
     readonly forceCompressPlugins?: readonly string[];
+    readonly acpStatusProtectFlags?: boolean;
+    readonly acpStatusCompressibleOnly?: boolean;
 }
 /**
  * Filter a composition-row config down to the settings-known scalar keys.
@@ -121,6 +140,8 @@ export declare const AcpSettingsSchema: z<Schemastery.ObjectS<NoInfer<{
     nudgeEmergencyThresholdPct: z<number, number, "defined">;
     autoNudge: z<boolean, boolean, "defined">;
     forceCompressPlugins: z<string[], string[], "defined">;
+    acpStatusProtectFlags: z<boolean, boolean, "defined">;
+    acpStatusCompressibleOnly: z<boolean, boolean, "defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
     modelContextLimit: z<number, number, "plain">;
     autoModelContextLimit: z<boolean, boolean, "defined">;
@@ -129,6 +150,8 @@ export declare const AcpSettingsSchema: z<Schemastery.ObjectS<NoInfer<{
     nudgeEmergencyThresholdPct: z<number, number, "defined">;
     autoNudge: z<boolean, boolean, "defined">;
     forceCompressPlugins: z<string[], string[], "defined">;
+    acpStatusProtectFlags: z<boolean, boolean, "defined">;
+    acpStatusCompressibleOnly: z<boolean, boolean, "defined">;
 }>>, "plain">;
 /**
  * The engine's static config schema — the class-level `Config` the host
@@ -152,6 +175,8 @@ export declare const AcpPluginConfigSchema: z<Schemastery.ObjectS<NoInfer<{
     nudgeEmergencyThresholdPct: z<number, number, "plain">;
     autoNudge: z<boolean, boolean, "plain">;
     forceCompressPlugins: z<string[], string[], "plain">;
+    acpStatusProtectFlags: z<boolean, boolean, "plain">;
+    acpStatusCompressibleOnly: z<boolean, boolean, "plain">;
 }>>, Schemastery.ObjectT<NoInfer<{
     modelContextLimit: z<number, number, "plain">;
     autoModelContextLimit: z<boolean, boolean, "plain">;
@@ -160,6 +185,8 @@ export declare const AcpPluginConfigSchema: z<Schemastery.ObjectS<NoInfer<{
     nudgeEmergencyThresholdPct: z<number, number, "plain">;
     autoNudge: z<boolean, boolean, "plain">;
     forceCompressPlugins: z<string[], string[], "plain">;
+    acpStatusProtectFlags: z<boolean, boolean, "plain">;
+    acpStatusCompressibleOnly: z<boolean, boolean, "plain">;
 }>>, "plain">;
 /** What changed between two settings snapshots, and what the engine must do about it. */
 export interface SettingsChangeEffect {

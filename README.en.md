@@ -81,14 +81,19 @@ Nudge timing is driven by three usage-ratio thresholds, 0.45 / 0.70 / 0.85 by de
 
 A preset fills in only the thresholds you have not set explicitly; explicit values win. A misspelled preset name or thresholds out of order fail at engine startup.
 
-Seven keys can be changed at runtime, by editing `~/.dsh/settings.yaml` or using `/acp-prune config`:
+Nine keys can be changed at runtime, by editing `~/.dsh/settings.yaml` or using `/acp-prune config`:
 
 ```bash
 /acp-prune config set nudgeMaxContextLimitPct 0.72
 /acp-prune config reset nudgeMaxContextLimitPct
 ```
 
-The keys are `modelContextLimit`, `autoModelContextLimit`, `nudgeMinContextLimitPct`, `nudgeMaxContextLimitPct`, `nudgeEmergencyThresholdPct`, `autoNudge`, and `forceCompressPlugins`.
+The keys are `modelContextLimit`, `autoModelContextLimit`, `nudgeMinContextLimitPct`, `nudgeMaxContextLimitPct`, `nudgeEmergencyThresholdPct`, `autoNudge`, `forceCompressPlugins`, `acpStatusProtectFlags`, and `acpStatusCompressibleOnly`.
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `acpStatusProtectFlags` | `true` | Screens the `acp_status` range rows with the same rules compress applies, flagging rows that would be rejected wholesale (user turns, injected frames, tool call/result pairs) as ⚠ not foldable. Off restores the legacy unflagged listing. |
+| `acpStatusCompressibleOnly` | `false` | When on, `acp_status` lists only ranges you can fold as-is — protected user turns and injected frames disappear from the list entirely (not flagged, but invisible). **When to turn it on**: if you keep picking un-foldable ranges from `acp_status` and hitting repeated guarded rejections; keep it off if you need to see how much of your context is protected and how much space it takes. Affects only the `acp_status` range list — not nudges, not compression itself, not the per-message view. |
 
 Other settings go in the `config:` field of the composition line; override the bundle's default line with a `compaction-acp` entry carrying the same id:
 

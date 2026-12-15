@@ -90,6 +90,10 @@ window.__ModuleLoader__.load({
       paramsGrowthNote: '注意：除了下面的百分比，插件还会根据“离上次压缩后新增了多少内容”来提醒。想少收到提醒的话，可以关掉“自动提醒”，或者把下面三个门槛都调高。',
       paramAutoNudge: '自动提醒',
       paramAutoNudgeHint: '关掉后插件不再主动提示压缩；你仍然可以随时自己压缩。',
+      acpStatusProtectFlags: 'acp_status 标注不可压行',
+      acpStatusProtectFlagsHint: '开（默认）：acp_status 的区间表会按压缩时同样的规则检查，凡是会被整批拒绝的行（用户提问、注入帧、成对的工具调用/结果）都标 ⚠ 不可压。关掉：回到旧版不带标注的列表（容易产生“看着能压、一压就失败”的区间）。',
+      acpStatusCompressibleOnly: 'acp_status 只列可压区间',
+      acpStatusCompressibleOnlyHint: '开：acp_status 的区间列表只显示“照着压就行”的区间——受保护的用户提问、注入帧直接从列表里消失（不是标 ⚠，是看不见）。好处是不会再选到压不动的区间；代价是你看不到上下文里到底有多少东西被保护、占了多少空间。建议在“你经常从 acp_status 选到压不动的区间、反复被 guarded 拒绝”时打开；若你需要观察被保护内容占比，保持关（默认）。注意：此开关只对 acp_status 的区间列表生效，不影响 nudge 提醒、压缩本身或“每页消息”视图。',
       paramMin: '起步提醒线',
       paramMinHint: '用量达到这个比例时，开始提示你压缩。',
       paramMax: '强提醒线',
@@ -159,6 +163,10 @@ window.__ModuleLoader__.load({
       paramsGrowthNote: 'Besides the percentages below, the plugin also reminds you based on how much new content was added since the last compression. To get fewer reminders, turn off "Auto reminder" or raise all three thresholds.',
       paramAutoNudge: 'Auto reminder',
       paramAutoNudgeHint: 'Off: the plugin stops reminding you to compress; you can still compress anytime yourself.',
+      acpStatusProtectFlags: 'acp_status flags un-foldable rows',
+      acpStatusProtectFlagsHint: 'On (default): acp_status screens its range rows with the same rules compress applies; rows that would be rejected wholesale (user turns, injected frames, tool call/result pairs) get a ⚠ not-foldable flag. Off: the legacy unflagged listing (which produces ranges that look foldable but fail on submit).',
+      acpStatusCompressibleOnly: 'acp_status lists foldable ranges only',
+      acpStatusCompressibleOnlyHint: 'On: the acp_status range list shows only ranges you can fold as-is — protected user turns and injected frames disappear entirely (not flagged, but invisible). Upside: you can never pick an un-foldable range. Cost: you can no longer see how much of your context is protected and how much space it takes. Turn it ON when you keep picking un-foldable ranges from acp_status and hits repeated guarded rejections; keep it OFF (default) if you need to see how much context is protected. Note: this only affects the acp_status range list — not nudges, not compression itself, not the per-message view.',
       paramMin: 'First reminder line',
       paramMinHint: 'When usage reaches this share, the plugin starts reminding you to compress.',
       paramMax: 'Strong reminder line',
@@ -238,10 +246,13 @@ window.__ModuleLoader__.load({
         nudgeMaxContextLimitPct: 0.70,
         nudgeEmergencyThresholdPct: 0.85,
         modelContextLimit: undefined,
+        acpStatusProtectFlags: true,
+        acpStatusCompressibleOnly: false,
       };
       var eff = {};
       var KEYS = ['autoNudge', 'nudgeMinContextLimitPct', 'nudgeMaxContextLimitPct',
-        'nudgeEmergencyThresholdPct', 'autoModelContextLimit', 'modelContextLimit'];
+        'nudgeEmergencyThresholdPct', 'autoModelContextLimit', 'modelContextLimit',
+        'acpStatusProtectFlags', 'acpStatusCompressibleOnly'];
       for (var ki = 0; ki < KEYS.length; ki += 1) {
         var kk = KEYS[ki];
         if (value[kk] !== undefined) eff[kk] = value[kk];
@@ -365,6 +376,8 @@ window.__ModuleLoader__.load({
         React.createElement('p', { style: s.hint }, t('paramPctHint')),
 
         boolRow('autoModelContextLimit', t('paramAutoModel'), t('paramAutoModelHint')),
+        boolRow('acpStatusProtectFlags', t('acpStatusProtectFlags'), t('acpStatusProtectFlagsHint')),
+        boolRow('acpStatusCompressibleOnly', t('acpStatusCompressibleOnly'), t('acpStatusCompressibleOnlyHint')),
         React.createElement('div', { style: s.paramRow },
           React.createElement('div', { style: s.paramMain },
             React.createElement('span', { style: s.label }, t('paramModelLimit')),
@@ -599,7 +612,7 @@ window.__ModuleLoader__.load({
   'use strict'
 
   /** 输出 schema 版本。字段破坏性变更时必须递增。 */
-  var SCHEMA_VERSION = 2
+  var SCHEMA_VERSION = 3
 
   /** form 语义表（docs/form-spec.md）：只有三值，未声明按 protected。 */
   var FORM_FOLDABLE = { all: true, latest: true }

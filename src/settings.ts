@@ -45,6 +45,8 @@ export const SETTINGS_KEYS = [
   'nudgeEmergencyThresholdPct',
   'autoNudge',
   'forceCompressPlugins',
+  'acpStatusProtectFlags',
+  'acpStatusCompressibleOnly',
 ] as const
 
 export type SettingsKey = (typeof SETTINGS_KEYS)[number]
@@ -61,6 +63,21 @@ export interface AcpSettings {
   readonly autoNudge: boolean
   /** Operator whitelist: plugins whose injected frames are FORCED compressible, overriding `source.form` (docs/form-spec.md). Empty = declare-nothing, protect-everything. */
   readonly forceCompressPlugins: readonly string[]
+  /**
+   * #acp-status-range: when true (default), acp_status range rows are screened
+   * through the same projection compress executes, so rows that would be
+   * rejected wholesale carry a ⚠ not-foldable flag. When false, the legacy
+   * unscreened listing is used (byte-stable, no flags).
+   */
+  readonly acpStatusProtectFlags: boolean
+  /**
+   * #acp-status-range: when true, acp_status replaces its full visible-message
+   * range listing with the nudge's compressible-only geometry
+   * (buildCompressibleSeqRanges). Protected / guarded rows are omitted entirely
+   * rather than flagged. Off by default — the status report keeps showing the
+   * whole surface unless the operator opts in.
+   */
+  readonly acpStatusCompressibleOnly: boolean
 }
 
 /** Input shape (everything optional — omitted keys fall back to defaults). */
@@ -77,6 +94,8 @@ export const SETTING_DEFAULTS = {
   nudgeEmergencyThresholdPct: 0.85,
   autoNudge: true,
   forceCompressPlugins: [] as readonly string[],
+  acpStatusProtectFlags: true,
+  acpStatusCompressibleOnly: false,
 } as const
 
 /**
@@ -92,6 +111,8 @@ export interface AcpSettingsCompositionEntry {
   readonly nudgeEmergencyThresholdPct?: number
   readonly autoNudge?: boolean
   readonly forceCompressPlugins?: readonly string[]
+  readonly acpStatusProtectFlags?: boolean
+  readonly acpStatusCompressibleOnly?: boolean
 }
 
 /**
@@ -112,6 +133,12 @@ export function filterSettingsEntry(entry: AcpSettingsCompositionEntry): AcpSett
     ...(entry.autoNudge !== undefined ? { autoNudge: entry.autoNudge } : {}),
     ...(entry.forceCompressPlugins !== undefined
       ? { forceCompressPlugins: entry.forceCompressPlugins }
+      : {}),
+    ...(entry.acpStatusProtectFlags !== undefined
+      ? { acpStatusProtectFlags: entry.acpStatusProtectFlags }
+      : {}),
+    ...(entry.acpStatusCompressibleOnly !== undefined
+      ? { acpStatusCompressibleOnly: entry.acpStatusCompressibleOnly }
       : {}),
   }
 }
@@ -161,6 +188,8 @@ export function resolveAcpSettings(input: AcpSettingsInput): AcpSettings {
     nudgeEmergencyThresholdPct: input.nudgeEmergencyThresholdPct ?? SETTING_DEFAULTS.nudgeEmergencyThresholdPct,
     autoNudge: input.autoNudge ?? SETTING_DEFAULTS.autoNudge,
     forceCompressPlugins: input.forceCompressPlugins ?? SETTING_DEFAULTS.forceCompressPlugins,
+    acpStatusProtectFlags: input.acpStatusProtectFlags ?? SETTING_DEFAULTS.acpStatusProtectFlags,
+    acpStatusCompressibleOnly: input.acpStatusCompressibleOnly ?? SETTING_DEFAULTS.acpStatusCompressibleOnly,
   }
 }
 
@@ -178,6 +207,8 @@ export const AcpSettingsSchema = z.object({
   nudgeEmergencyThresholdPct: z.number().min(0).max(1).default(SETTING_DEFAULTS.nudgeEmergencyThresholdPct),
   autoNudge: z.boolean().default(SETTING_DEFAULTS.autoNudge),
   forceCompressPlugins: z.array(z.string()).default([...SETTING_DEFAULTS.forceCompressPlugins]),
+  acpStatusProtectFlags: z.boolean().default(SETTING_DEFAULTS.acpStatusProtectFlags),
+  acpStatusCompressibleOnly: z.boolean().default(SETTING_DEFAULTS.acpStatusCompressibleOnly),
 })
 
 /**
@@ -220,6 +251,8 @@ export const AcpPluginConfigSchema = z.object({
   nudgeEmergencyThresholdPct: markVolatile(z.number().min(0).max(1)),
   autoNudge: markVolatile(z.boolean()),
   forceCompressPlugins: markVolatile(z.array(z.string())),
+  acpStatusProtectFlags: markVolatile(z.boolean()),
+  acpStatusCompressibleOnly: markVolatile(z.boolean()),
 })
 
 /** What changed between two settings snapshots, and what the engine must do about it. */

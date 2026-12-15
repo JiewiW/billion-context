@@ -789,6 +789,8 @@ export class AcpCompactionEngine extends CompactionEngine {
       prompts: this.prompts,
       compressCallIdsToHide: this.compressCallIdsToHide,
       settingsCommand: this.settingsCommand,
+      get acpStatusProtectFlags() { return engine.readSettingsSource().acpStatusProtectFlags },
+      get acpStatusCompressibleOnly() { return engine.readSettingsSource().acpStatusCompressibleOnly },
     }
     this.env = env
 

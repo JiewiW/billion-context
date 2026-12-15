@@ -41,6 +41,16 @@ export interface ToolEnvironment extends KernelConfigInput {
      * degrade the command to advice text.
      */
     readonly settingsCommand?: SettingsCommandSurface;
+    /**
+     * #acp-status-range: gate the kernel's protected-row screening on acp_status
+     * range rows (see settings.ts). Read live from the settings source.
+     */
+    readonly acpStatusProtectFlags?: boolean;
+    /**
+     * #acp-status-range: replace the full acp_status range listing with the
+     * nudge's compressible-only geometry (see settings.ts). Read live.
+     */
+    readonly acpStatusCompressibleOnly?: boolean;
 }
 /**
  * Resolve the effective context window for a tool or command run: probe the

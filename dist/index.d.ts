@@ -233,6 +233,8 @@ export declare class AcpCompactionEngine extends CompactionEngine {
         nudgeEmergencyThresholdPct: import("@deepseek-ai/schemastery").default<number, number, "plain">;
         autoNudge: import("@deepseek-ai/schemastery").default<boolean, boolean, "plain">;
         forceCompressPlugins: import("@deepseek-ai/schemastery").default<string[], string[], "plain">;
+        acpStatusProtectFlags: import("@deepseek-ai/schemastery").default<boolean, boolean, "plain">;
+        acpStatusCompressibleOnly: import("@deepseek-ai/schemastery").default<boolean, boolean, "plain">;
     }>>, Schemastery.ObjectT<NoInfer<{
         modelContextLimit: import("@deepseek-ai/schemastery").default<number, number, "plain">;
         autoModelContextLimit: import("@deepseek-ai/schemastery").default<boolean, boolean, "plain">;
@@ -241,6 +243,8 @@ export declare class AcpCompactionEngine extends CompactionEngine {
         nudgeEmergencyThresholdPct: import("@deepseek-ai/schemastery").default<number, number, "plain">;
         autoNudge: import("@deepseek-ai/schemastery").default<boolean, boolean, "plain">;
         forceCompressPlugins: import("@deepseek-ai/schemastery").default<string[], string[], "plain">;
+        acpStatusProtectFlags: import("@deepseek-ai/schemastery").default<boolean, boolean, "plain">;
+        acpStatusCompressibleOnly: import("@deepseek-ai/schemastery").default<boolean, boolean, "plain">;
     }>>, "plain">;
     /** The framework-agnostic ACP compression core, reused verbatim. */
     readonly kernel: CompressionCore;

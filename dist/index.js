@@ -6,7 +6,7 @@ import {
   ManualCompactionError
 } from "@deepseek-ai/dsh-compaction";
 
-// kernel/dist/chunk-S7C32MFG.js
+// node_modules/.pnpm/acp-kernel@file+kernel/node_modules/acp-kernel/dist/chunk-S7C32MFG.js
 import { createRequire } from "module";
 var REF_WIDTH = 5;
 var MIN_INDEX = 1;
@@ -267,7 +267,7 @@ function scrubLoneSurrogates(text) {
   return text.replace(/[\ud800-\udbff](?![\udc00-\udfff])/g, "\uFFFD").replace(/(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\uFFFD");
 }
 
-// kernel/dist/chunk-6ECDTFU5.js
+// node_modules/.pnpm/acp-kernel@file+kernel/node_modules/acp-kernel/dist/chunk-6ECDTFU5.js
 function createInitialState() {
   return {
     blocks: [],
@@ -332,7 +332,7 @@ function advanceSurvival(state, promotionThreshold) {
   }
 }
 
-// kernel/dist/chunk-OVXF3W7V.js
+// node_modules/.pnpm/acp-kernel@file+kernel/node_modules/acp-kernel/dist/chunk-OVXF3W7V.js
 var USER_VERBATIM_PROVENANCES = /* @__PURE__ */ new Set(["user-turn", "user-material"]);
 function isUserVerbatimProvenance(provenance) {
   return provenance !== void 0 && USER_VERBATIM_PROVENANCES.has(provenance);
@@ -1186,7 +1186,7 @@ function isObjWith(v, key, value) {
   return typeof v === "object" && v !== null && v[key] === value;
 }
 
-// kernel/dist/index.js
+// node_modules/.pnpm/acp-kernel@file+kernel/node_modules/acp-kernel/dist/index.js
 import { createHash } from "crypto";
 import { join } from "path";
 var CONTENT_HASH_ROOT = /^h_([0-9a-f]{16})(?:_\d+)?(?:#.*)?$/;
@@ -12508,8 +12508,30 @@ async function handleStatus(env, rawArgs, exec) {
     surface.filter((event) => isCheckpointNode(event) === false),
     toolNames
   );
-  const report = buildStatusReport(turn.state, statusMessages, defaultCountTokens, args);
+  const protectFlags = env.acpStatusProtectFlags !== false;
+  const reportOptions = protectFlags ? { ...args, config, originalMessages: coreMessages } : args;
+  const report = buildStatusReport(turn.state, statusMessages, defaultCountTokens, reportOptions);
   const lines = [report];
+  if (env.acpStatusCompressibleOnly === true && args.scope === "uncompressed" && (args.view ?? "ranges") === "ranges" && turn.nudge !== void 0) {
+    const kernelView = {
+      ranges: turn.nudge.compressibleRanges ?? [],
+      refs: turn.state.messageRefs
+    };
+    const ranges = buildCompressibleSeqRanges(session, kernelView);
+    const rowLines = ranges.length === 0 ? ["  (no compressible ranges on the current surface)"] : ranges.map((r) => {
+      const startRef = refOfSeq(kernelView.refs, r.start) ?? `seq ${r.start}`;
+      const endRef = refOfSeq(kernelView.refs, r.end) ?? `seq ${r.end}`;
+      const range = r.count <= 1 ? startRef : `${startRef}\u2013${endRef}`;
+      return `  ${range}  (${r.count} msgs, ~${r.tokens} tokens) [tool ${r.toolPct}% | text ${100 - r.toolPct}%] \u2014 compressible only`;
+    });
+    lines.splice(0, 1, [
+      "UNCOMPRESSED \u2014 compressible ranges only (protected / guarded rows are omitted, not flagged)",
+      "",
+      ...rowLines,
+      "",
+      '  Compress with: compress({ content: [{ startSeq: "<startRef>", endSeq: "<endRef>", summary }] }) \u2014 pass the mN endpoints VERBATIM.'
+    ].join("\n"));
+  }
   if (args.scope === void 0) {
     const nudge = turn.nudge;
     if (nudge !== void 0) {
@@ -12591,14 +12613,18 @@ var SETTINGS_KEYS = [
   "nudgeMaxContextLimitPct",
   "nudgeEmergencyThresholdPct",
   "autoNudge",
-  "forceCompressPlugins"
+  "forceCompressPlugins",
+  "acpStatusProtectFlags",
+  "acpStatusCompressibleOnly"
 ];
 var SETTING_DEFAULTS = {
   autoModelContextLimit: true,
   nudgeMaxContextLimitPct: 0.7,
   nudgeEmergencyThresholdPct: 0.85,
   autoNudge: true,
-  forceCompressPlugins: []
+  forceCompressPlugins: [],
+  acpStatusProtectFlags: true,
+  acpStatusCompressibleOnly: false
 };
 function filterSettingsEntry(entry) {
   return {
@@ -12608,7 +12634,9 @@ function filterSettingsEntry(entry) {
     ...entry.nudgeMaxContextLimitPct !== void 0 ? { nudgeMaxContextLimitPct: entry.nudgeMaxContextLimitPct } : {},
     ...entry.nudgeEmergencyThresholdPct !== void 0 ? { nudgeEmergencyThresholdPct: entry.nudgeEmergencyThresholdPct } : {},
     ...entry.autoNudge !== void 0 ? { autoNudge: entry.autoNudge } : {},
-    ...entry.forceCompressPlugins !== void 0 ? { forceCompressPlugins: entry.forceCompressPlugins } : {}
+    ...entry.forceCompressPlugins !== void 0 ? { forceCompressPlugins: entry.forceCompressPlugins } : {},
+    ...entry.acpStatusProtectFlags !== void 0 ? { acpStatusProtectFlags: entry.acpStatusProtectFlags } : {},
+    ...entry.acpStatusCompressibleOnly !== void 0 ? { acpStatusCompressibleOnly: entry.acpStatusCompressibleOnly } : {}
   };
 }
 var VOLATILE_WRITE = /* @__PURE__ */ Symbol.for("cosmokit.volatile.write");
@@ -12635,7 +12663,9 @@ function resolveAcpSettings(input) {
     nudgeMaxContextLimitPct: input.nudgeMaxContextLimitPct ?? SETTING_DEFAULTS.nudgeMaxContextLimitPct,
     nudgeEmergencyThresholdPct: input.nudgeEmergencyThresholdPct ?? SETTING_DEFAULTS.nudgeEmergencyThresholdPct,
     autoNudge: input.autoNudge ?? SETTING_DEFAULTS.autoNudge,
-    forceCompressPlugins: input.forceCompressPlugins ?? SETTING_DEFAULTS.forceCompressPlugins
+    forceCompressPlugins: input.forceCompressPlugins ?? SETTING_DEFAULTS.forceCompressPlugins,
+    acpStatusProtectFlags: input.acpStatusProtectFlags ?? SETTING_DEFAULTS.acpStatusProtectFlags,
+    acpStatusCompressibleOnly: input.acpStatusCompressibleOnly ?? SETTING_DEFAULTS.acpStatusCompressibleOnly
   };
 }
 var AcpSettingsSchema = z.object({
@@ -12645,7 +12675,9 @@ var AcpSettingsSchema = z.object({
   nudgeMaxContextLimitPct: z.number().min(0).max(1).default(SETTING_DEFAULTS.nudgeMaxContextLimitPct),
   nudgeEmergencyThresholdPct: z.number().min(0).max(1).default(SETTING_DEFAULTS.nudgeEmergencyThresholdPct),
   autoNudge: z.boolean().default(SETTING_DEFAULTS.autoNudge),
-  forceCompressPlugins: z.array(z.string()).default([...SETTING_DEFAULTS.forceCompressPlugins])
+  forceCompressPlugins: z.array(z.string()).default([...SETTING_DEFAULTS.forceCompressPlugins]),
+  acpStatusProtectFlags: z.boolean().default(SETTING_DEFAULTS.acpStatusProtectFlags),
+  acpStatusCompressibleOnly: z.boolean().default(SETTING_DEFAULTS.acpStatusCompressibleOnly)
 });
 function markVolatile(schema) {
   const capable = schema;
@@ -12658,7 +12690,9 @@ var AcpPluginConfigSchema = z.object({
   nudgeMaxContextLimitPct: markVolatile(z.number().min(0).max(1)),
   nudgeEmergencyThresholdPct: markVolatile(z.number().min(0).max(1)),
   autoNudge: markVolatile(z.boolean()),
-  forceCompressPlugins: markVolatile(z.array(z.string()))
+  forceCompressPlugins: markVolatile(z.array(z.string())),
+  acpStatusProtectFlags: markVolatile(z.boolean()),
+  acpStatusCompressibleOnly: markVolatile(z.boolean())
 });
 function describeSettingsChange(prev, next) {
   const warnings = [];
@@ -13356,7 +13390,13 @@ var AcpCompactionEngine = class extends CompactionEngine {
       windowFor: (agent) => this.windowFor(agent),
       prompts: this.prompts,
       compressCallIdsToHide: this.compressCallIdsToHide,
-      settingsCommand: this.settingsCommand
+      settingsCommand: this.settingsCommand,
+      get acpStatusProtectFlags() {
+        return engine.readSettingsSource().acpStatusProtectFlags;
+      },
+      get acpStatusCompressibleOnly() {
+        return engine.readSettingsSource().acpStatusCompressibleOnly;
+      }
     };
     this.env = env;
     const tools = ctx.get("tools");
