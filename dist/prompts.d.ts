@@ -28,7 +28,9 @@ export interface NudgePrompts {
     emergency: string;
     /** 指导行（HOW_TO_COMPRESS_RULES）。无占位符 */
     guidance: string;
-    /** tier 蒸馏行。占位符:{tier} {count} {prevTier} {tokens} {seqs} {firstSeq} {lastSeq} */
+    /** tier 蒸馏行。占位符:{tier} {count} {prevTier} {tokens} {seqs} {firstSeq} {lastSeq} {blocks} {firstBlock} {lastBlock}。
+     *  seqs/firstSeq/lastSeq 是旧版数值展示（保留兼容）；真正可执行的边界请用稳定块 ID：
+     *  blocks/firstBlock/lastBlock。 */
     tier: string;
     /** 上下文分解。占位符:{system} {tool} {summaries} {code} {text} */
     breakdown: string;

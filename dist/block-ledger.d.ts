@@ -64,3 +64,17 @@ export declare function encodeAcpBlockLedger(payload: AcpBlockLedgerPayload): Co
  * the tier-1 fallback rather than brick the session.
  */
 export declare function decodeAcpBlockLedger(rawOutput: unknown): AcpBlockLedgerPayload;
+/**
+ * 判断 compaction/summary 是否由本插件写出。新格式在 rawOutput 的
+ * block-ledger 载荷里带命名空间标记以及 tier（或 kernelBlockId）；旧格式
+ * 将 tier / kernelBlockId 放在顶层。宿主原生摘要的 rawOutput 只有
+ * reasoning / 普通摘要文本，没有标记，不能当作可蒸馏的 kernel 块重建。
+ *
+ * rawOutput 整个缺省时保留旧行为（算作插件/历史块）：宿主手动检查点与
+ * 账本格式出现前的回归夹具走这条路径；真实宿主的原生摘要会记录 rawOutput。
+ */
+export declare function isPluginWrittenCompaction(data: {
+    rawOutput?: unknown;
+    tier?: unknown;
+    kernelBlockId?: unknown;
+}): boolean;

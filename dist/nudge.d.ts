@@ -125,7 +125,9 @@ export declare function buildNudge(agent: Agent, env: NudgeEnvironment, lastNudg
  * because DSH has no `<acp>` ref tags — see docs/dsh-porting-verification.md:
  * - `rangesStr` (mNNNNN refs) → the surface-seq range table;
  * - the emergency JSON example (startId/endId) → a seq example;
- * - the tier trigger block (block ids bN) → our tier line with surface seqs.
+ * - the tier trigger block (block ids bN) → our tier line, keeping stable
+ *   block ids as the executable boundaries (their checkpoint seqs are only
+ *   display metadata, not a valid distillation range).
  * When a host overrides any `prompts.nudge` slot, the template path is used so
  * `config.prompts` keeps full control (custom copy wins over kernel defaults).
  */

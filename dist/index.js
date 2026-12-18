@@ -6638,6 +6638,7 @@ function runPipeline(nodes, initial, ctx) {
 }
 var MAX_TRUNCATE_LATCH = 64;
 var STALL_HARVEST_RATIO = 0.5;
+var T1_HARVEST_WINDOW = 3;
 function rangeError(spec, message) {
   return `range ${spec.startRef}..${spec.endRef}: ${message}`;
 }
@@ -7113,6 +7114,7 @@ function createCore(ports = {}) {
     state.stats.compressionCount += blocksCreated;
     state.stats.tokensCompressed += tokensCompressed;
     if (blocksCreated > 0) {
+      state.nudge.foldPending = true;
       let foldStartRef;
       for (const b of state.blocks) {
         if (preFoldBlockIds.has(b.blockId)) continue;
@@ -7135,9 +7137,17 @@ function createCore(ports = {}) {
       const firePending = state.nudge.lastT1FirePending;
       if (distilled) {
         state.nudge.t1HarvestStall = false;
+        state.nudge.t1HarvestWindow = [];
         state.nudge.lastT1FirePending = void 0;
       } else if (firePending !== void 0 && firePending > 0) {
-        state.nudge.t1HarvestStall = tokensCompressed < STALL_HARVEST_RATIO * firePending;
+        const history = [
+          ...state.nudge.t1HarvestWindow ?? [],
+          { offeredTokens: firePending, harvestedTokens: tokensCompressed }
+        ].slice(-T1_HARVEST_WINDOW);
+        state.nudge.t1HarvestWindow = history;
+        state.nudge.t1HarvestStall = history.some(
+          (sample) => sample.harvestedTokens < STALL_HARVEST_RATIO * sample.offeredTokens
+        );
         state.nudge.lastT1FirePending = void 0;
       }
       state.terminalStreak = 0;
@@ -7958,24 +7968,86 @@ function compressibleRunsAround(ids, protectedIds, refByRaw) {
   flush();
   return runs;
 }
-function pendingByTier(state, recommendation, countTokens, minCompressRange) {
+function executableDistillGroups(blocks, messages) {
+  if (blocks.length === 0) return [];
+  const protectedUserIds = collectUserVerbatimIds(messages);
+  if (protectedUserIds.size === 0) return [blocks];
+  const position = /* @__PURE__ */ new Map();
+  for (const [index, message] of messages.entries()) position.set(message.id, index);
+  const barriers = [...protectedUserIds].map((id) => position.get(id)).filter((index) => index !== void 0).sort((a, b) => a - b);
+  if (barriers.length === 0) return [blocks];
+  const placed = [];
+  const unplaced = [];
+  for (const block of blocks) {
+    const renderedAt = position.get(summaryMessageId(block.blockId));
+    if (renderedAt !== void 0) {
+      placed.push({ block, lo: renderedAt, hi: renderedAt });
+      continue;
+    }
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const id of block.effectiveMessageIds) {
+      const at = position.get(id);
+      if (at === void 0) continue;
+      lo = Math.min(lo, at);
+      hi = Math.max(hi, at);
+    }
+    if (lo === Infinity) unplaced.push(block);
+    else placed.push({ block, lo, hi });
+  }
+  placed.sort((a, b) => a.lo - b.lo);
+  const groups = [];
+  let current = [];
+  let groupEnd = -1;
+  for (const item of placed) {
+    const separated = current.length > 0 && barriers.some((at) => at > groupEnd && at < item.lo);
+    if (separated) {
+      groups.push(current);
+      current = [];
+    }
+    current.push(item.block);
+    groupEnd = current.length === 1 ? item.hi : Math.max(groupEnd, item.hi);
+  }
+  if (current.length > 0) groups.push(current);
+  for (const block of unplaced) groups.push([block]);
+  return groups;
+}
+function pendingByTier(state, recommendation, countTokens, minCompressRange, messages) {
   const out = {};
   const merged = recommendation?.recommendedRanges ?? [];
   const effective = minCompressRange > 0 ? merged.filter((r) => (r.chars ?? r.tokens * 4) >= minCompressRange) : merged;
   out[1] = {
     pending: effective.reduce((s, r) => s + r.tokens, 0),
-    targetBlocks: []
+    targetBlocks: [],
+    allBlocks: 0
   };
   const active = activeBlocks(state).filter((b) => !b.retired);
   const t1 = active.filter((b) => b.tier === 1);
   const t2 = active.filter((b) => b.tier === 2);
+  const bestGroup = (blocks) => {
+    const groups = executableDistillGroups(blocks, messages);
+    let best = [];
+    let bestMass = -1;
+    for (const group of groups) {
+      const mass = group.reduce((sum, block) => sum + countTokens(block.summary), 0);
+      if (mass > bestMass) {
+        best = group;
+        bestMass = mass;
+      }
+    }
+    return best;
+  };
+  const offeredT1 = bestGroup(t1);
+  const offeredT2 = bestGroup(t2);
   out[2] = {
-    pending: t1.reduce((s, b) => s + countTokens(b.summary), 0),
-    targetBlocks: t1
+    pending: offeredT1.reduce((s, b) => s + countTokens(b.summary), 0),
+    targetBlocks: offeredT1,
+    allBlocks: t1.length
   };
   out[3] = {
-    pending: t2.reduce((s, b) => s + countTokens(b.summary), 0),
-    targetBlocks: t2
+    pending: offeredT2.reduce((s, b) => s + countTokens(b.summary), 0),
+    targetBlocks: offeredT2,
+    allBlocks: t2.length
   };
   return out;
 }
@@ -8021,7 +8093,8 @@ function decideNudge(input) {
     state,
     rec,
     countTokens,
-    config.compress.minCompressRange
+    config.compress.minCompressRange,
+    input.messages
   );
   const tier2Threshold = Math.round(
     nudgeGrowthTokens * (config.nudge.tier2GrowthMultiplier ?? 1.5)
@@ -8048,6 +8121,7 @@ function decideNudge(input) {
   const activeAbsoluteLine = state.nudge.drainedTokens !== void 0 ? state.nudge.drainedTokens + nudgeGrowthTokens : effectiveAbsoluteLine;
   const absoluteDeferredNoSample = input.tokenCountSource === "estimate" && config.nudge.requireUsageSampleForPressure !== false && estimateHoldStreak <= maxEstimateHoldRounds;
   const t1HarvestStall = config.tiers.enabled && state.nudge.t1HarvestStall === true;
+  const t1Stalled = config.tiers.enabled && (t1HarvestStall || floorStalled);
   let stallEscalated = false;
   const firstSightMassReady = state.nudge.lastNudgeShownTokens === 0 && baseline === 0 && usage >= config.nudge.minContextLimitPct && Math.max(t1Eff, t2Pen, t3Pen) >= nudgeGrowthTokens;
   const absorbedDebt = state.nudge.absorbedDebt ?? 0;
@@ -8056,14 +8130,14 @@ function decideNudge(input) {
   const payableDebt = repeatAbsorbs ? absorbedDebt : 0;
   const backlogDrainReady = repeatAbsorbs && absorbedDebt > 0 && state.nudge.lastNudgeShownTokens === 0 && Math.max(t1Eff, t2Pen, t3Pen) >= 2 * tierThresholds[1] && usage >= config.nudge.minContextLimitPct;
   const growthReady = firstSightMassReady || backlogDrainReady || growthSinceReference + payableDebt >= growthFloor;
-  const t2Count = tiers[2]?.targetBlocks.length ?? 0;
-  const t3Count = tiers[3]?.targetBlocks.length ?? 0;
+  const t2Count = tiers[2]?.allBlocks ?? 0;
+  const t3Count = tiers[3]?.allBlocks ?? 0;
   const absoluteFloorActive = !pressure && activeAbsoluteLine > 0 && tokenCount >= activeAbsoluteLine;
   const t2CountReady = t2Count >= config.tiers.tier2Trigger && t2Pen >= minPressureBenefit;
   const t3CountReady = t3Count >= config.tiers.tier3Trigger && t3Pen >= minPressureBenefit;
   if (pressure) {
     const candidates = [];
-    if (!(t1HarvestStall && Math.max(t2Pen, t3Pen) >= minPressureBenefit)) {
+    if (!(t1Stalled && distillPays)) {
       candidates.push(1);
     }
     if (config.tiers.enabled) {
@@ -8079,14 +8153,14 @@ function decideNudge(input) {
     }
     if (best !== null && bestPending >= minPressureBenefit && !pressureDeferredNoSample) {
       injectedTier = best;
-      stallEscalated = t1HarvestStall && best !== 1;
+      stallEscalated = t1Stalled && best !== 1;
       const label = emergencyOverride ? "EMERGENCY" : "OVER-LIMIT";
       injectedReason = best === 1 ? `${label} T1: max effective pending ${bestPending}, usage ${Math.round(usage * 100)}%` : `${label} T${best} distill: max pending ${bestPending} (T1 effective ${t1Eff}, T2 ${t2Pen}, T3 ${t3Pen}), usage ${Math.round(usage * 100)}%`;
     }
   } else if (absoluteFloorActive) {
     const candidates = [];
     if (config.tiers.enabled) {
-      if (floorStalled && distillPays) {
+      if (t1Stalled && distillPays) {
         candidates.push(3, 2);
       } else {
         candidates.push(1, 2, 3);
@@ -8097,23 +8171,24 @@ function decideNudge(input) {
     let best = null;
     for (const t of candidates) {
       const p = tiers[t]?.pending ?? 0;
-      const qualifies = floorStalled && distillPays ? p >= minPressureBenefit : t === 1 ? p >= minPressureBenefit : p >= minPressureBenefit && p > t1Eff;
+      const qualifies = t1Stalled && distillPays ? p >= minPressureBenefit : t === 1 ? p >= minPressureBenefit : p >= minPressureBenefit && p > t1Eff;
       if (qualifies && p > bestPending) {
         bestPending = p;
         best = t;
       }
     }
-    if (best === null && t1Eff > 0 && !(floorStalled && distillPays)) {
+    if (best === null && t1Eff > 0 && !(t1Stalled && distillPays)) {
       best = 1;
       bestPending = t1Eff;
     }
     if (best !== null && !absoluteDeferredNoSample) {
       injectedTier = best;
+      stallEscalated = t1Stalled && best !== 1;
       const windowNote = foldWindowReady ? `, post-fold window ${state.nudge.prevFoldTokens}\u2192${state.nudge.lastFoldTokens} (${floorStalled ? "stalled" : "moving"})` : "";
       injectedReason = `ABSOLUTE FLOOR T${best}: ${tokenCount} tokens >= ${activeAbsoluteLine}${state.nudge.drainedTokens !== void 0 ? ` (drained ${state.nudge.drainedTokens} + growth ${nudgeGrowthTokens})` : ""}, ${best === 1 ? `effective pending ${bestPending}` : `distill pending ${bestPending} (T1 effective ${t1Eff})`}${windowNote}, usage ${Math.round(usage * 100)}%`;
     }
   } else if (growthReady) {
-    if (t1HarvestStall && t3Pen >= tierThresholds[3] && t3Pen > t2Pen) {
+    if (t1Stalled && t3Pen >= tierThresholds[3] && t3Pen > t2Pen) {
       const lastShown = state.nudge.lastShownByTier[3] ?? 0;
       const cadenceMet = lastShown === 0 || tokenCount - lastShown >= growthFloor;
       if (cadenceMet) {
@@ -8122,7 +8197,7 @@ function decideNudge(input) {
         injectedReason = `T3 condense ready: ${tiers[3].targetBlocks.length} tier-2 blocks (${t3Pen} tokens) >= ${tierThresholds[3]}${config.nudge.tierGrowthTokens?.t3 === void 0 ? " (1.5x)" : ""} and > T2 ${t2Pen}, usage ${Math.round(usage * 100)}%`;
       }
     }
-    if (injectedTier === null && t1HarvestStall && t2Pen >= tierThresholds[2]) {
+    if (injectedTier === null && t1Stalled && t2Pen >= tierThresholds[2]) {
       const lastShown = state.nudge.lastShownByTier[2] ?? 0;
       const cadenceMet = lastShown === 0 || tokenCount - lastShown >= growthFloor;
       if (cadenceMet) {
@@ -8247,6 +8322,12 @@ function decideNudge(input) {
       absoluteFloorActive: absoluteFloorActive ? 1 : 0,
       drainedTokens: state.nudge.drainedTokens ?? 0,
       floorStalled: floorStalled ? 1 : 0,
+      t1HarvestStall: t1HarvestStall ? 1 : 0,
+      t1Stalled: t1Stalled ? 1 : 0,
+      t1HarvestSamples: state.nudge.t1HarvestWindow?.length ?? 0,
+      t1HarvestWeakSamples: state.nudge.t1HarvestWindow?.filter(
+        (sample) => sample.harvestedTokens < STALL_HARVEST_RATIO * sample.offeredTokens
+      ).length ?? 0,
       lastFoldTokens: state.nudge.lastFoldTokens ?? 0,
       prevFoldTokens: state.nudge.prevFoldTokens ?? 0
     },
@@ -9319,6 +9400,23 @@ function decodeAcpBlockLedger(rawOutput) {
   } catch {
     return {};
   }
+}
+function isPluginWrittenCompaction(data) {
+  const embedded = decodeAcpBlockLedger(data.rawOutput);
+  if (data.rawOutput === void 0) return true;
+  if (Array.isArray(data.rawOutput)) {
+    for (const block of data.rawOutput) {
+      if (block === null || typeof block !== "object") continue;
+      const candidate = block;
+      if (candidate.type !== "text" || typeof candidate.text !== "string") continue;
+      try {
+        const parsed = JSON.parse(candidate.text);
+        if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) && parsed[ACP_BLOCK_LEDGER_MARKER] === ACP_BLOCK_LEDGER_VERSION) return true;
+      } catch {
+      }
+    }
+  }
+  return embedded.tier !== void 0 || typeof embedded.kernelBlockId === "string" || data.tier === 1 || data.tier === 2 || data.tier === 3 || typeof data.kernelBlockId === "string";
 }
 
 // src/inject-trace.ts
@@ -10587,6 +10685,7 @@ function rebuildBlockLedger(events) {
       }
     }
     const embedded = decodeAcpBlockLedger(data.rawOutput);
+    const pluginWritten = isPluginWrittenCompaction(data);
     const tier = embedded.tier ?? (data.tier === 2 || data.tier === 3 ? data.tier : 1);
     const parentBlockIds = embedded.parentBlockIds ? [...embedded.parentBlockIds] : Array.isArray(data.parentBlockIds) ? [...data.parentBlockIds] : [];
     const directMessageIds = embedded.directMessageIds ? [...embedded.directMessageIds] : Array.isArray(data.directMessageIds) ? [...data.directMessageIds] : void 0;
@@ -10610,6 +10709,7 @@ function rebuildBlockLedger(events) {
       ...directMessageIds === void 0 ? {} : { directMessageIds },
       ...effectiveMessageIds === void 0 ? {} : { effectiveMessageIds },
       ...verifiedReadings === void 0 ? {} : { verifiedReadings },
+      pluginWritten,
       createdAt: event.time
     });
   }
@@ -11054,7 +11154,7 @@ function surfaceSummary(session) {
   return `${nodes.length} nodes, seqs ${first}..${last}`;
 }
 function blockRegistry(session) {
-  const ledger = rebuildBlockLedger(sessionEventsOf(session));
+  const ledger = rebuildBlockLedger(sessionEventsOf(session)).filter((entry) => entry.pluginWritten);
   const kernelIdOf = /* @__PURE__ */ new Map();
   const raw = [];
   let next = 1;
@@ -11175,7 +11275,7 @@ function sliceDecompressPage(expanded, offset, limit, charBudget, renderLen) {
 
 // src/state.ts
 function rebuildKernelBlocks(events) {
-  const ledger = rebuildBlockLedger(events);
+  const ledger = rebuildBlockLedger(events).filter((entry) => entry.pluginWritten);
   if (ledger.length === 0) return [];
   const kernelIdOf = /* @__PURE__ */ new Map();
   const parentKernelIds = /* @__PURE__ */ new Map();
@@ -11309,7 +11409,7 @@ var NUDGE_ALLOWED = {
   normal: /* @__PURE__ */ new Set(["pct", "philosophy"]),
   emergency: /* @__PURE__ */ new Set(["pct", "philosophy"]),
   guidance: /* @__PURE__ */ new Set(),
-  tier: /* @__PURE__ */ new Set(["tier", "count", "prevTier", "tokens", "seqs", "firstSeq", "lastSeq"]),
+  tier: /* @__PURE__ */ new Set(["tier", "count", "prevTier", "tokens", "seqs", "firstSeq", "lastSeq", "blocks", "firstBlock", "lastBlock"]),
   breakdown: /* @__PURE__ */ new Set(["system", "tool", "summaries", "code", "text"]),
   growth: /* @__PURE__ */ new Set(["growth"]),
   tip: /* @__PURE__ */ new Set()
@@ -11387,7 +11487,11 @@ var DEFAULT_PROMPTS = {
     normal: "COMPRESSION REQUIRED \u2014 context usage is at {pct}%. Compress consumed ranges NOW, in this step, before doing anything else. This is NOT optional and NOT merely advisory: deferring compression is what causes a forced native compaction that silently loses information. If no range is consumed enough to compress, state that explicitly in your next message.",
     emergency: "\u26A0\uFE0F CRITICAL CONTEXT PRESSURE \u2014 usage is at {pct}%. STOP what you are doing and compress consumed ranges IMMEDIATELY. This is the last safe window before the native forced compaction; further delay will lose information. Do not start new work until compression is done.",
     guidance: HOW_TO_COMPRESS_RULES,
-    tier: "Tier {tier}: {count} tier-{prevTier} block(s) distillable ({tokens} tokens) \u2014 distill them by compressing their checkpoint seq(s) [seqs {seqs}] as one range: compress({ content: [{ startSeq: {firstSeq}, endSeq: {lastSeq}, summary }] }).",
+    // 蒸馏边界必须是稳定块 ID：旧版把 checkpoint 的数字 seq 填进 compress，
+    // 工具只在活跃摘要节点上把边界映射为块引用，否则会走普通消息折叠并被
+    // 原生 compaction 遮蔽的区间/守卫拒绝。展示指纹仍保留在旧占位符中，
+    // 供既有自定义模板兼容；可执行示例只引用 blocks/firstBlock/lastBlock。
+    tier: 'Tier {tier}: {count} tier-{prevTier} block(s) distillable ({tokens} tokens) \u2014 distill them by compressing their checkpoint block IDs [{blocks}] as one range: compress({ content: [{ startSeq: "{firstBlock}", endSeq: "{lastBlock}", summary }] }).',
     breakdown: "Context breakdown: {system}K system | {tool}K tool | {summaries}K summaries | {code}K code | {text}K text",
     growth: "+{growth}K since last nudge",
     tip: "\u{1F4A1} Compress all ranges in one call (pass multiple content entries: `content: [{...}, {...}]`)."
@@ -11610,6 +11714,13 @@ function buildNudgeText(nudge, emergency, session, kernelView, prompts = DEFAULT
   return renderNudgeFromTemplates(nudge, emergency, session, kernelView, prompts, mediaPriceOf);
 }
 var CONTENT_FORM_NOTE = "Note: this tool takes the array form only \u2014 compress({ content: [{ startSeq, endSeq, summary }] }); feed the mN endpoints from the table above straight into startSeq/endSeq (they are auto-mapped, direction-safe), or the listed seqs verbatim. Never derive an endpoint by numeric arithmetic. A plain-string content is rejected.";
+function blockBoundaryValues(targets) {
+  return {
+    blocks: targets.map((block) => block.blockId).join(", "),
+    firstBlock: targets[0]?.blockId ?? "n/a",
+    lastBlock: targets[targets.length - 1]?.blockId ?? "n/a"
+  };
+}
 function renderNudgeFromTemplates(nudge, emergency, session, kernelView, prompts, mediaPriceOf) {
   const pct2 = Math.round(Math.min(nudge.contextUsage, 1) * 100);
   const frame = renderTemplate(
@@ -11645,7 +11756,8 @@ function renderNudgeFromTemplates(nudge, emergency, session, kernelView, prompts
       tokens,
       seqs: summarySeqs.join(", "),
       firstSeq: summarySeqs[0] ?? "n/a",
-      lastSeq: summarySeqs[summarySeqs.length - 1] ?? "n/a"
+      lastSeq: summarySeqs[summarySeqs.length - 1] ?? "n/a",
+      ...blockBoundaryValues(targets)
     });
     if (tierLine !== "") parts.push(tierLine);
     const tierRules = nudge.tier === 2 ? TIER2_DISTILL_RULES : TIER3_CONDENSE_RULES;
@@ -13448,6 +13560,26 @@ var AcpCompactionEngine = class extends CompactionEngine {
       if (event.type === "compaction/summary" && this.forceCompressSessions.has(session.id)) {
         this.releaseForceCompress(session.id);
         ctx.logger.info(`dsh-proactive-compaction: forceCompress escalation cleared for session ${session.id} \u2014 compress succeeded`);
+      }
+      if (event.type === "compaction/summary") {
+        const data = event.data;
+        const pluginWritten = isPluginWrittenCompaction(data);
+        if (!pluginWritten) {
+          const state = this.store.stateFor(session);
+          this.store.set(session, {
+            ...state,
+            nudge: {
+              ...state.nudge,
+              t1HarvestStall: false,
+              t1HarvestWindow: [],
+              lastT1FirePending: void 0,
+              foldPending: false,
+              prevFoldTokens: void 0,
+              lastFoldTokens: void 0,
+              drainedTokens: void 0
+            }
+          });
+        }
       }
       if (event.type === "assistant/message") {
         const overflowAgent = this.overflowSessions.get(session);

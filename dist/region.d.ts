@@ -38,6 +38,8 @@ export interface AcpBlockLedgerEntry {
     readonly effectiveMessageIds?: readonly string[];
     /** B3: acceptance readings that were already green before compression (absent when the compress call carried none). */
     readonly verifiedReadings?: readonly string[];
+    /** 是否由本插件写出；宿主原生摘要仍可用于只读重建，但不是 kernel 压缩块。 */
+    readonly pluginWritten: boolean;
     /** Unix epoch ms of the compaction/summary event. */
     readonly createdAt: number;
 }
