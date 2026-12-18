@@ -31,7 +31,9 @@ export interface NudgePrompts {
   emergency: string
   /** 指导行（HOW_TO_COMPRESS_RULES）。无占位符 */
   guidance: string
-  /** tier 蒸馏行。占位符:{tier} {count} {prevTier} {tokens} {seqs} {firstSeq} {lastSeq} */
+  /** tier 蒸馏行。占位符:{tier} {count} {prevTier} {tokens} {seqs} {firstSeq} {lastSeq} {blocks} {firstBlock} {lastBlock}。
+   *  seqs/firstSeq/lastSeq 是旧版数值展示（保留兼容）；真正可执行的边界请用稳定块 ID：
+   *  blocks/firstBlock/lastBlock。 */
   tier: string
   /** 上下文分解。占位符:{system} {tool} {summaries} {code} {text} */
   breakdown: string
@@ -82,7 +84,7 @@ const NUDGE_ALLOWED: { [K in keyof NudgePrompts]: ReadonlySet<string> } = {
   normal: new Set(['pct', 'philosophy']),
   emergency: new Set(['pct', 'philosophy']),
   guidance: new Set(),
-  tier: new Set(['tier', 'count', 'prevTier', 'tokens', 'seqs', 'firstSeq', 'lastSeq']),
+  tier: new Set(['tier', 'count', 'prevTier', 'tokens', 'seqs', 'firstSeq', 'lastSeq', 'blocks', 'firstBlock', 'lastBlock']),
   breakdown: new Set(['system', 'tool', 'summaries', 'code', 'text']),
   growth: new Set(['growth']),
   tip: new Set(),
@@ -196,7 +198,11 @@ export const DEFAULT_PROMPTS: ResolvedPrompts = {
     normal: 'COMPRESSION REQUIRED — context usage is at {pct}%. Compress consumed ranges NOW, in this step, before doing anything else. This is NOT optional and NOT merely advisory: deferring compression is what causes a forced native compaction that silently loses information. If no range is consumed enough to compress, state that explicitly in your next message.',
     emergency: '⚠️ CRITICAL CONTEXT PRESSURE — usage is at {pct}%. STOP what you are doing and compress consumed ranges IMMEDIATELY. This is the last safe window before the native forced compaction; further delay will lose information. Do not start new work until compression is done.',
     guidance: HOW_TO_COMPRESS_RULES,
-    tier: 'Tier {tier}: {count} tier-{prevTier} block(s) distillable ({tokens} tokens) — distill them by compressing their checkpoint seq(s) [seqs {seqs}] as one range: compress({ content: [{ startSeq: {firstSeq}, endSeq: {lastSeq}, summary }] }).',
+    // 蒸馏边界必须是稳定块 ID：旧版把 checkpoint 的数字 seq 填进 compress，
+    // 工具只在活跃摘要节点上把边界映射为块引用，否则会走普通消息折叠并被
+    // 原生 compaction 遮蔽的区间/守卫拒绝。展示指纹仍保留在旧占位符中，
+    // 供既有自定义模板兼容；可执行示例只引用 blocks/firstBlock/lastBlock。
+    tier: 'Tier {tier}: {count} tier-{prevTier} block(s) distillable ({tokens} tokens) — distill them by compressing their checkpoint block IDs [{blocks}] as one range: compress({ content: [{ startSeq: "{firstBlock}", endSeq: "{lastBlock}", summary }] }).',
     breakdown: 'Context breakdown: {system}K system | {tool}K tool | {summaries}K summaries | {code}K code | {text}K text',
     growth: '+{growth}K since last nudge',
     tip: '💡 Compress all ranges in one call (pass multiple content entries: `content: [{...}, {...}]`).',

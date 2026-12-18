@@ -63,6 +63,7 @@ import { eventAtOf, sessionEventsOf } from './session-events.ts'
 import { ambientIdentityOf, composeAmbientFrame, renderAmbientBody, type AmbientJobRegistry } from './ambient.ts'
 import { shadowedTokensViaMeter } from './host-tokens.ts'
 import { DEFAULT_AMBIENT_MAX_CHARS, kernelConfigFor, type AmbientConfig } from './config.ts'
+import { isPluginWrittenCompaction } from './block-ledger.ts'
 import {
   ACP_SETTINGS_NAMESPACE,
   AcpPluginConfigSchema,
@@ -869,6 +870,36 @@ export class AcpCompactionEngine extends CompactionEngine {
       if (event.type === 'compaction/summary' && this.forceCompressSessions.has(session.id)) {
         this.releaseForceCompress(session.id)
         ctx.logger.info(`dsh-proactive-compaction: forceCompress escalation cleared for session ${session.id} — compress succeeded`)
+      }
+      // 宿主原生 compaction 不经过 applyCompression，却同样会把上下文改写到
+      // 一个新的更短视图；此前的 T1 回收窗口、post-fold 长度对和 drained
+      // 锚点都描述旧负载，不能继续参与新视图的健康判断。当前插件写出的
+      // summary 始终带 block-ledger 标记（旧格式带顶层 tier），只清理其他
+      // summary，避免把刚记录的真实 fold 证据清掉。cadence 基线保留，交给
+      // 下一次 processTurn 按实际较低的 tokenCount 校准。
+      if (event.type === 'compaction/summary') {
+        const data = event.data as {
+          rawOutput?: unknown
+          tier?: unknown
+          kernelBlockId?: unknown
+        }
+        const pluginWritten = isPluginWrittenCompaction(data)
+        if (!pluginWritten) {
+          const state = this.store.stateFor(session)
+          this.store.set(session, {
+            ...state,
+            nudge: {
+              ...state.nudge,
+              t1HarvestStall: false,
+              t1HarvestWindow: [],
+              lastT1FirePending: undefined,
+              foldPending: false,
+              prevFoldTokens: undefined,
+              lastFoldTokens: undefined,
+              drainedTokens: undefined,
+            },
+          })
+        }
       }
       // An assistant message on a session that just overflowed means the retry
       // (or a later request) made progress: reset that agent's overflow budget

@@ -128,3 +128,43 @@ export function decodeAcpBlockLedger(rawOutput: unknown): AcpBlockLedgerPayload 
     return {}
   }
 }
+
+/**
+ * 判断 compaction/summary 是否由本插件写出。新格式在 rawOutput 的
+ * block-ledger 载荷里带命名空间标记以及 tier（或 kernelBlockId）；旧格式
+ * 将 tier / kernelBlockId 放在顶层。宿主原生摘要的 rawOutput 只有
+ * reasoning / 普通摘要文本，没有标记，不能当作可蒸馏的 kernel 块重建。
+ *
+ * rawOutput 整个缺省时保留旧行为（算作插件/历史块）：宿主手动检查点与
+ * 账本格式出现前的回归夹具走这条路径；真实宿主的原生摘要会记录 rawOutput。
+ */
+export function isPluginWrittenCompaction(data: {
+  rawOutput?: unknown
+  tier?: unknown
+  kernelBlockId?: unknown
+}): boolean {
+  const embedded = decodeAcpBlockLedger(data.rawOutput)
+  if (data.rawOutput === undefined) return true
+  if (Array.isArray(data.rawOutput)) {
+    for (const block of data.rawOutput) {
+      if (block === null || typeof block !== "object") continue;
+      const candidate = block as { type?: unknown; text?: unknown };
+      if (candidate.type !== "text" || typeof candidate.text !== "string") continue;
+      try {
+        const parsed: unknown = JSON.parse(candidate.text);
+        if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) &&
+            (parsed as Record<string, unknown>)[ACP_BLOCK_LEDGER_MARKER] === ACP_BLOCK_LEDGER_VERSION) return true;
+      } catch {
+        // 不是账本 JSON；继续扫描其他内容块。
+      }
+    }
+  }
+  return (
+    embedded.tier !== undefined ||
+    typeof embedded.kernelBlockId === 'string' ||
+    data.tier === 1 ||
+    data.tier === 2 ||
+    data.tier === 3 ||
+    typeof data.kernelBlockId === 'string'
+  )
+}

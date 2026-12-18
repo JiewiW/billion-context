@@ -45,7 +45,7 @@ import {
 } from './messages.ts'
 import { hostMediaStructuralPrice, hostPriceEvent } from './host-tokens.ts'
 import { eventAtOf, sessionEventsOf } from './session-events.ts'
-import { decodeAcpBlockLedger, encodeAcpBlockLedger, type AcpBlockLedgerPayload } from './block-ledger.ts'
+import { decodeAcpBlockLedger, encodeAcpBlockLedger, isPluginWrittenCompaction, type AcpBlockLedgerPayload } from './block-ledger.ts'
 
 /**
  * A surface sequence number as the INSTALLED `dsh-session` sees it. Since the
@@ -81,6 +81,8 @@ export interface AcpBlockLedgerEntry {
   readonly effectiveMessageIds?: readonly string[]
   /** B3: acceptance readings that were already green before compression (absent when the compress call carried none). */
   readonly verifiedReadings?: readonly string[]
+  /** 是否由本插件写出；宿主原生摘要仍可用于只读重建，但不是 kernel 压缩块。 */
+  readonly pluginWritten: boolean
   /** Unix epoch ms of the compaction/summary event. */
   readonly createdAt: number
 }
@@ -723,6 +725,7 @@ export function rebuildBlockLedger(events: readonly SessionEvent[]): AcpBlockLed
     // in-flight sessions keep their tier/lineage across the upgrade.
     // decodeAcpBlockLedger never throws and returns {} when no valid payload is present.
     const embedded = decodeAcpBlockLedger(data.rawOutput)
+    const pluginWritten = isPluginWrittenCompaction(data)
     const tier: 1 | 2 | 3 = embedded.tier ?? (data.tier === 2 || data.tier === 3 ? data.tier : 1)
     const parentBlockIds: string[] = embedded.parentBlockIds
       ? [...embedded.parentBlockIds]
@@ -755,6 +758,7 @@ export function rebuildBlockLedger(events: readonly SessionEvent[]): AcpBlockLed
       ...(directMessageIds === undefined ? {} : { directMessageIds }),
       ...(effectiveMessageIds === undefined ? {} : { effectiveMessageIds }),
       ...(verifiedReadings === undefined ? {} : { verifiedReadings }),
+      pluginWritten,
       createdAt: event.time,
     })
   }
@@ -1782,7 +1786,10 @@ export interface AcpBlockRegistryEntry {
  * until a later block lists it as a parent.
  */
 export function blockRegistry(session: Session): AcpBlockRegistryEntry[] {
-  const ledger = rebuildBlockLedger(sessionEventsOf(session))
+  // 与 kernel 重水化同一口径：原生摘要没有本插件的块身份，不能参与合成
+  // bN（否则真实会话的三个原生断点会抢占 b11/b35，把合法插件引用映射到
+  // 错误的检查点）。只读账本仍保留它们，供状态/历史查询使用。
+  const ledger = rebuildBlockLedger(sessionEventsOf(session)).filter((entry) => entry.pluginWritten)
   const kernelIdOf = new Map<string, string>()
   const raw: AcpBlockRegistryEntry[] = []
   let next = 1

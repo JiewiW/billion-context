@@ -1,6 +1,6 @@
 import { assignRefs, BLOCKED_REF, highestUsedIndex, indexToRef, refToIndex } from "./refs.js";
 import { remintCoveredLiveIds } from "./instance-reid.js";
-import { collectUserVerbatimIds, prune } from "./prune.js";
+import { collectUserVerbatimIds, prune, summaryMessageId } from "./prune.js";
 import { syncBlocks } from "./sync.js";
 import { advanceSurvival, activeBlocks, blockById } from "./state.js";
 import { allocateBlockId, allocateRunId, createInitialState } from "./state.js";
@@ -205,6 +205,10 @@ const MAX_TRUNCATE_LATCH = 64;
  *  it behind a never-draining T1. Measured against the fire's pendingT1, so
  *  eager lanes (fold the whole offer) never trip it. */
 export const STALL_HARVEST_RATIO = 0.5;
+
+/** T1 健康度的滞回窗口：最近 N 次真实 T1 fold 的回收证据。一次大额回收
+ *  只能把最旧的弱证据挤出窗口；恢复需要连续 N 次有效回收，或 T2/T3 蒸馏。 */
+export const T1_HARVEST_WINDOW = 3;
 
 function rangeError(
   spec: { startRef: string; endRef: string },
@@ -975,6 +979,10 @@ export function createCore(ports: Ports = {}): CompressionCore {
     state.stats.tokensCompressed += tokensCompressed;
 
     if (blocksCreated > 0) {
+      // #8602：只有真正提交了块的 fold 才预约下一次采样。下一次
+      // processTurn 会读取已稳定下来的 post-fold 长度（applyCompression
+      // 手里只有压缩前的读数），noop/拒绝不写该标志。
+      state.nudge.foldPending = true;
       // #3769: record where THIS fold starts so the next processTurn sweeps
       // orphan failures at/after it cache-neutrally, leaving orphans before it
       // in the still-cached prefix. Kept as the running min across folds that
@@ -1027,10 +1035,22 @@ export function createCore(ports: Ports = {}): CompressionCore {
       const firePending = state.nudge.lastT1FirePending;
       if (distilled) {
         state.nudge.t1HarvestStall = false;
+        state.nudge.t1HarvestWindow = [];
         state.nudge.lastT1FirePending = undefined;
       } else if (firePending !== undefined && firePending > 0) {
-        state.nudge.t1HarvestStall =
-          tokensCompressed < STALL_HARVEST_RATIO * firePending;
+        // #5698：回收率是欠回收的滞后指标。单次大额 fold 可能是补做积压，
+        // 不能据此宣布 T1 通道长期健康；把它记成窗口中的一项，由最近
+        // T1_HARVEST_WINDOW 次成功 fold 的证据共同决定是否解除 stall。
+        const history = [
+          ...(state.nudge.t1HarvestWindow ?? []),
+          { offeredTokens: firePending, harvestedTokens: tokensCompressed },
+        ].slice(-T1_HARVEST_WINDOW);
+        state.nudge.t1HarvestWindow = history;
+        state.nudge.t1HarvestStall = history.some(
+          (sample) =>
+            sample.harvestedTokens <
+            STALL_HARVEST_RATIO * sample.offeredTokens,
+        );
         state.nudge.lastT1FirePending = undefined;
       }
       // A successful compression is by definition viable progress — restart
@@ -2417,15 +2437,81 @@ function compressibleRunsAround(
  *  atomically reject — see CompressibleRange.chars); T2 = total summary
  *  tokens of all active tier-1 blocks; T3 = total summary tokens of all
  *  active tier-2 blocks. */
+/**
+ * 把同层活动块按「可见的受保护用户原文」隔开的窗口分组，供蒸馏提示
+ * 只推荐一次 compress 调用确实能完整覆盖的一组。
+ *
+ * 决策输入是宿主的驻留视图：块以 acp_summary_bN 渲染摘要驻留，原始消息
+ * 已被替换，因此先找这个稳定摘要 ID；只有完整原始数组（无渲染摘要）时才
+ * 回退到 effectiveMessageIds 的位置。无显式来源标签时保持旧的整表顺序。
+ */
+export function executableDistillGroups(
+  blocks: CompressionBlock[],
+  messages: CoreMessage[],
+): CompressionBlock[][] {
+  if (blocks.length === 0) return [];
+  const protectedUserIds = collectUserVerbatimIds(messages);
+  if (protectedUserIds.size === 0) return [blocks];
+  const position = new Map<string, number>();
+  for (const [index, message] of messages.entries()) position.set(message.id, index);
+  const barriers = [...protectedUserIds]
+    .map((id) => position.get(id))
+    .filter((index): index is number => index !== undefined)
+    .sort((a, b) => a - b);
+  if (barriers.length === 0) return [blocks];
+  const placed: { block: CompressionBlock; lo: number; hi: number }[] = [];
+  const unplaced: CompressionBlock[] = [];
+  for (const block of blocks) {
+    // 驻留视图里 raw effectiveMessageIds 已不在数组中，不能拿它们找位置。
+    const renderedAt = position.get(summaryMessageId(block.blockId));
+    if (renderedAt !== undefined) {
+      placed.push({ block, lo: renderedAt, hi: renderedAt });
+      continue;
+    }
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const id of block.effectiveMessageIds) {
+      const at = position.get(id);
+      if (at === undefined) continue;
+      lo = Math.min(lo, at);
+      hi = Math.max(hi, at);
+    }
+    if (lo === Infinity) unplaced.push(block);
+    else placed.push({ block, lo, hi });
+  }
+  placed.sort((a, b) => a.lo - b.lo);
+  const groups: CompressionBlock[][] = [];
+  let current: CompressionBlock[] = [];
+  let groupEnd = -1;
+  for (const item of placed) {
+    // 屏障位于上一组已覆盖位置之后、这一块之前，才切断本批范围；块内部
+    // 的原文已被其摘要覆盖，不属于两个块之间的可见间隙。
+    const separated =
+      current.length > 0 &&
+      barriers.some((at) => at > groupEnd && at < item.lo);
+    if (separated) {
+      groups.push(current);
+      current = [];
+    }
+    current.push(item.block);
+    groupEnd = current.length === 1 ? item.hi : Math.max(groupEnd, item.hi);
+  }
+  if (current.length > 0) groups.push(current);
+  // 找不到位置的非空块单独成组，绝不与无法证明无屏障的邻块混批。
+  for (const block of unplaced) groups.push([block]);
+  return groups;
+}
+
 function pendingByTier(
   state: CompressionState,
   recommendation: Recommendation | undefined,
   countTokens: (t: string) => number,
   minCompressRange: number,
-): Record<number, { pending: number; targetBlocks: CompressionBlock[] }> {
+  messages: CoreMessage[],
+): Record<number, { pending: number; targetBlocks: CompressionBlock[]; allBlocks: number }> {
   const out: Record<
     number,
-    { pending: number; targetBlocks: CompressionBlock[] }
+    { pending: number; targetBlocks: CompressionBlock[]; allBlocks: number }
   > = {};
   const merged = recommendation?.recommendedRanges ?? [];
   const effective =
@@ -2435,6 +2521,7 @@ function pendingByTier(
   out[1] = {
     pending: effective.reduce((s, r) => s + r.tokens, 0),
     targetBlocks: [],
+    allBlocks: 0,
   };
   // #5765: retired summaries are not resident mass and their blocks are not
   // foldable targets — counting them here would nudge distillation ranges the
@@ -2442,13 +2529,33 @@ function pendingByTier(
   const active = activeBlocks(state).filter((b) => !b.retired);
   const t1 = active.filter((b) => b.tier === 1);
   const t2 = active.filter((b) => b.tier === 2);
+  const bestGroup = (blocks: CompressionBlock[]): CompressionBlock[] => {
+    // 受保护用户原文是蒸馏边界：隔着一条仍可见的用户发言，b_i..b_j 连续范围
+    // 就会试图吞掉它并被 apply 正确拒绝。只推荐质量最大的一个可执行窗口；
+    // pending 也按该窗口的真实可回收摘要质量计，计数仍用全部活动同层块。
+    const groups = executableDistillGroups(blocks, messages);
+    let best: CompressionBlock[] = [];
+    let bestMass = -1;
+    for (const group of groups) {
+      const mass = group.reduce((sum, block) => sum + countTokens(block.summary), 0);
+      if (mass > bestMass) {
+        best = group;
+        bestMass = mass;
+      }
+    }
+    return best;
+  };
+  const offeredT1 = bestGroup(t1);
+  const offeredT2 = bestGroup(t2);
   out[2] = {
-    pending: t1.reduce((s, b) => s + countTokens(b.summary), 0),
-    targetBlocks: t1,
+    pending: offeredT1.reduce((s, b) => s + countTokens(b.summary), 0),
+    targetBlocks: offeredT1,
+    allBlocks: t1.length,
   };
   out[3] = {
-    pending: t2.reduce((s, b) => s + countTokens(b.summary), 0),
-    targetBlocks: t2,
+    pending: offeredT2.reduce((s, b) => s + countTokens(b.summary), 0),
+    targetBlocks: offeredT2,
+    allBlocks: t2.length,
   };
   return out;
 }
@@ -2566,6 +2673,7 @@ function decideNudge(input: NudgeInput): NudgeDecision {
     rec,
     countTokens,
     config.compress.minCompressRange,
+    input.messages,
   );
 
   // Tier arbitration. Emergency (usage >= emergencyThresholdPct) ignores tier
@@ -2636,6 +2744,12 @@ function decideNudge(input: NudgeInput): NudgeDecision {
   // everything decides byte-identically.
   const t1HarvestStall =
     config.tiers.enabled && state.nudge.t1HarvestStall === true;
+  // 三路共用的 T1 不健康判定：既包括最近 fold 的净回收证据不足，也包括
+  // #8602 的 post-fold 长度窗口停滞。此前只有 absolute arm 看后者，导致
+  // 同一个 T1 通道在不同压力区间得到不同的健康结论。tiers 关闭时不允许
+  // 蒸馏绕行，统一判定自然不生效。
+  const t1Stalled =
+    config.tiers.enabled && (t1HarvestStall || floorStalled);
   let stallEscalated = false;
   // First-sight mass bypass (#194): growthReference seeds to tokenCount when
   // no baseline exists, so a session that ARRIVES with a huge ready mass
@@ -2689,8 +2803,8 @@ function decideNudge(input: NudgeInput): NudgeDecision {
     firstSightMassReady ||
     backlogDrainReady ||
     growthSinceReference + payableDebt >= growthFloor;
-  const t2Count = tiers[2]?.targetBlocks.length ?? 0;
-  const t3Count = tiers[3]?.targetBlocks.length ?? 0;
+  const t2Count = tiers[2]?.allBlocks ?? 0;
+  const t3Count = tiers[3]?.allBlocks ?? 0;
 
   // #8602: the absolute arm. Runs BELOW the pressure line and does not consult
   // growth at all — a session whose standing mass has already crossed the line
@@ -2729,7 +2843,7 @@ function decideNudge(input: NudgeInput): NudgeDecision {
     // 3-6K per nudge) — take T1 out of the running when a distill tier can pay
     // the minimum benefit, so pressure routes to the channel that works.
     const candidates: CompressionTier[] = [];
-    if (!(t1HarvestStall && Math.max(t2Pen, t3Pen) >= minPressureBenefit)) {
+    if (!(t1Stalled && distillPays)) {
       candidates.push(1);
     }
     if (config.tiers.enabled) {
@@ -2752,7 +2866,7 @@ function decideNudge(input: NudgeInput): NudgeDecision {
       !pressureDeferredNoSample
     ) {
       injectedTier = best;
-      stallEscalated = t1HarvestStall && best !== 1;
+      stallEscalated = t1Stalled && best !== 1;
       const label = emergencyOverride ? "EMERGENCY" : "OVER-LIMIT";
       injectedReason =
         best === 1
@@ -2775,7 +2889,7 @@ function decideNudge(input: NudgeInput): NudgeDecision {
     // onward and costs the prefix cache).
     const candidates: CompressionTier[] = [];
     if (config.tiers.enabled) {
-      if (floorStalled && distillPays) {
+      if (t1Stalled && distillPays) {
         // Evidence says T1 is not draining AND a distill channel can pay: name
         // it directly so the model does not spend another round on a fold that
         // reclaims nothing.
@@ -2790,7 +2904,7 @@ function decideNudge(input: NudgeInput): NudgeDecision {
     for (const t of candidates) {
       const p = tiers[t]?.pending ?? 0;
       const qualifies =
-        floorStalled && distillPays
+        t1Stalled && distillPays
           ? p >= minPressureBenefit
           : t === 1
             ? p >= minPressureBenefit
@@ -2800,7 +2914,7 @@ function decideNudge(input: NudgeInput): NudgeDecision {
         best = t;
       }
     }
-    if (best === null && t1Eff > 0 && !(floorStalled && distillPays)) {
+    if (best === null && t1Eff > 0 && !(t1Stalled && distillPays)) {
       // Nothing pays the benefit floor yet: keep offering the cheapest channel
       // so the model can still drain a partial backlog (the #194 philosophy —
       // a floor paces WITHIN a backlog, it must not gate draining one).
@@ -2809,6 +2923,7 @@ function decideNudge(input: NudgeInput): NudgeDecision {
     }
     if (best !== null && !absoluteDeferredNoSample) {
       injectedTier = best;
+      stallEscalated = t1Stalled && best !== 1;
       const windowNote = foldWindowReady
         ? `, post-fold window ${state.nudge.prevFoldTokens}→${state.nudge.lastFoldTokens} (${floorStalled ? "stalled" : "moving"})`
         : "";
@@ -2823,7 +2938,7 @@ function decideNudge(input: NudgeInput): NudgeDecision {
     // the normal `> t1Eff` dominance requirement (the treadmill state has
     // T1 effective 447K vs T2 112K, so dominance can never hold even though
     // ONE distill call reclaims 91.6% of the floor). Cadence still applies.
-    if (t1HarvestStall && t3Pen >= tierThresholds[3] && t3Pen > t2Pen) {
+    if (t1Stalled && t3Pen >= tierThresholds[3] && t3Pen > t2Pen) {
       const lastShown = state.nudge.lastShownByTier[3] ?? 0;
       const cadenceMet =
         lastShown === 0 || tokenCount - lastShown >= growthFloor;
@@ -2835,7 +2950,7 @@ function decideNudge(input: NudgeInput): NudgeDecision {
     }
     if (
       injectedTier === null &&
-      t1HarvestStall &&
+      t1Stalled &&
       t2Pen >= tierThresholds[2]
     ) {
       const lastShown = state.nudge.lastShownByTier[2] ?? 0;
@@ -3024,6 +3139,15 @@ function decideNudge(input: NudgeInput): NudgeDecision {
       absoluteFloorActive: absoluteFloorActive ? 1 : 0,
       drainedTokens: state.nudge.drainedTokens ?? 0,
       floorStalled: floorStalled ? 1 : 0,
+      t1HarvestStall: t1HarvestStall ? 1 : 0,
+      t1Stalled: t1Stalled ? 1 : 0,
+      t1HarvestSamples: state.nudge.t1HarvestWindow?.length ?? 0,
+      t1HarvestWeakSamples:
+        state.nudge.t1HarvestWindow?.filter(
+          (sample) =>
+            sample.harvestedTokens <
+            STALL_HARVEST_RATIO * sample.offeredTokens,
+        ).length ?? 0,
       lastFoldTokens: state.nudge.lastFoldTokens ?? 0,
       prevFoldTokens: state.nudge.prevFoldTokens ?? 0,
     },

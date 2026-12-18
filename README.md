@@ -4,7 +4,7 @@
 
 早期 fork 自 [ranxianglei/billion-context](https://github.com/ranxianglei/billion-context)，此后由本仓独立维护：压缩内核 [acp-kernel](https://github.com/ranxianglei/acp-kernel) 原样内置在 `kernel/`，DeepSeek Harness 适配层（`src/`）为原创。
 
-> 当前版本 0.9.2，仍在开发中；DeepSeek Harness 自身也处于公开测试版。请勿用于生产环境，后续版本可能有破坏性变更。
+> 当前版本 0.9.6，仍在开发中；DeepSeek Harness 自身也处于公开测试版。请勿用于生产环境，后续版本可能有破坏性变更。
 
 [English](./README.en.md)
 
@@ -45,7 +45,7 @@ dsh plugin --profile web add dsh-proactive-compaction
 `dist/` 已提交到仓库，从 git 源安装不需要构建：
 
 ```bash
-dsh plugin --profile web add github:JiewiW/dsh-proactive-compaction#v0.9.2
+dsh plugin --profile web add github:JiewiW/dsh-proactive-compaction#v0.9.6
 ```
 
 安装前提、自定义组合行和验证步骤见 [docs/INSTALL.md](docs/INSTALL.md)。

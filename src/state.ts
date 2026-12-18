@@ -25,7 +25,11 @@ import { sessionEventsOf } from './session-events.ts'
 
 /** Rebuild kernel `CompressionBlock`s from the durable ledger (no kernel run needed). */
 function rebuildKernelBlocks(events: readonly SessionEvent[]): CompressionBlock[] {
-  const ledger = rebuildBlockLedger(events)
+  // 宿主原生 compaction 的摘要会改写视图，却没有本插件的 kernel run，
+  // 也没有可蒸馏的块身份。旧实现把它们也合成 tier-1 块，且在真实会话里
+  // 与随后插件记录的 bN 撞号，导致默认提示的合法 bN 端点解析失败。
+  // 只把插件真正写出的账本条目还给 kernel；原生摘要留给只读账本查询。
+  const ledger = rebuildBlockLedger(events).filter((entry) => entry.pluginWritten)
   if (ledger.length === 0) return []
   // Durable compactionId → kernel block ref (bN), recorded or synthesised.
   const kernelIdOf = new Map<string, string>()

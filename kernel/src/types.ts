@@ -162,6 +162,14 @@ export interface MessageRefMap {
   byRef: Record<string, string>;
 }
 
+/** 一次真实 T1 fold 的回收证据：分母是那次 nudge 报出的有效 T1 pending，
+ *  分子是该次 applyCompression 实际回收的 tokens。只保留最近
+ *  T1_HARVEST_WINDOW 次，供滞回健康度判定。 */
+export interface T1HarvestSample {
+  offeredTokens: number;
+  harvestedTokens: number;
+}
+
 export interface NudgeState {
   lastPerMessageNudgeTokens: number;
   lastNudgeShownTokens: number;
@@ -191,12 +199,15 @@ export interface NudgeState {
    *  the denominator for T1 harvest-stall detection. Consumed by the first
    *  applyCompression after the fire; re-recorded at every tier-1 fire. */
   lastT1FirePending?: number;
-  /** #5698: the last tier-1 fire was answered by a fold harvesting <
-   *  STALL_HARVEST_RATIO of the offered pending — the T1 channel is not
-   *  draining (partial model compliance). While set, tier arbitration lets
-   *  a mass-qualified T2/T3 fire ahead of T1 instead of starving forever.
-   *  Cleared by a compliant harvest or any distillation. */
+  /** #5698: T1 通道尚未证明在持续有效回收（最近 T1_HARVEST_WINDOW 次真实
+   *  T1 fold 中至少一次低于 STALL_HARVEST_RATIO）。由 applyCompression 的
+   *  回收证据窗口维护；仲裁时与 post-fold floor 证据合并使用。只有窗口内
+   *  的证据全部有效（或出现 T2/T3 蒸馏）才恢复健康。 */
   t1HarvestStall?: boolean;
+  /** 最近数次已答复 T1 nudge 的回收样本，最旧在前、最多
+   *  T1_HARVEST_WINDOW 项。一次大额回收只新增一项健康样本，不能抹掉仍
+   *  在窗口里的弱样本；蒸馏成功则整体清空。 */
+  t1HarvestWindow?: T1HarvestSample[];
   /** #5865 estimate-hold backstop: count of CONSECUTIVE processTurn events
    *  whose meter reading was estimate-grade. Reset to 0 by any usage-grade
    *  reading. Only consulted while nudge.requireUsageSampleForPressure is on:

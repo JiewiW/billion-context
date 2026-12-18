@@ -406,7 +406,9 @@ export function buildNudge(
  * because DSH has no `<acp>` ref tags — see docs/dsh-porting-verification.md:
  * - `rangesStr` (mNNNNN refs) → the surface-seq range table;
  * - the emergency JSON example (startId/endId) → a seq example;
- * - the tier trigger block (block ids bN) → our tier line with surface seqs.
+ * - the tier trigger block (block ids bN) → our tier line, keeping stable
+ *   block ids as the executable boundaries (their checkpoint seqs are only
+ *   display metadata, not a valid distillation range).
  * When a host overrides any `prompts.nudge` slot, the template path is used so
  * `config.prompts` keeps full control (custom copy wins over kernel defaults).
  */
@@ -498,6 +500,21 @@ function replaceRangesStr(text: string, seqTable: string): string {
   return before + '\n' + seqTable + after
 }
 
+/**
+ * 蒸馏模板的可执行边界：稳定块 ID，而不是 checkpoint 在表面上的数字 seq。
+ * 按内核给出的目标顺序取首尾（与 kernel/src/nudge-text.ts 同源），不按数字
+ * seq 重排。旧模板的 seqs/firstSeq/lastSeq 仍由调用方单独填充以保持兼容。
+ */
+function blockBoundaryValues(
+  targets: NonNullable<NudgeDecision['tierTargetBlocks']>,
+): { blocks: string; firstBlock: string; lastBlock: string } {
+  return {
+    blocks: targets.map((block) => block.blockId).join(', '),
+    firstBlock: targets[0]?.blockId ?? 'n/a',
+    lastBlock: targets[targets.length - 1]?.blockId ?? 'n/a',
+  }
+}
+
 /** Replace the kernel tier trigger segment (`[TIER n …TRIGGER]…Example: compress(…)`) with our tier line. */
 function replaceTierTrigger(
   text: string,
@@ -526,6 +543,7 @@ function replaceTierTrigger(
     seqs: summarySeqs.join(', '),
     firstSeq: summarySeqs[0] ?? 'n/a',
     lastSeq: summarySeqs[summarySeqs.length - 1] ?? 'n/a',
+    ...blockBoundaryValues(targets),
   })
   return text.slice(0, start) + '\n\n' + tierLine + text.slice(end)
 }
@@ -601,6 +619,7 @@ function renderNudgeFromTemplates(
       seqs: summarySeqs.join(', '),
       firstSeq: summarySeqs[0] ?? 'n/a',
       lastSeq: summarySeqs[summarySeqs.length - 1] ?? 'n/a',
+      ...blockBoundaryValues(targets),
     })
     if (tierLine !== '') parts.push(tierLine)
     // Tier-specific rules from kernel (TIER2_DISTILL_RULES / TIER3_CONDENSE_RULES).

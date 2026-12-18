@@ -4,7 +4,7 @@ A context-compaction backend for [DeepSeek Harness](https://github.com/deepseek-
 
 Forked early on from [ranxianglei/billion-context](https://github.com/ranxianglei/billion-context) and maintained independently here since: the compaction kernel [acp-kernel](https://github.com/ranxianglei/acp-kernel) is vendored as-is in `kernel/`, and the DeepSeek Harness adapter layer (`src/`) is original work in this repo.
 
-> Version 0.9.2, still under development; DeepSeek Harness itself is also in public beta. Not for production use — later versions may introduce breaking changes.
+> Version 0.9.6, still under development; DeepSeek Harness itself is also in public beta. Not for production use — later versions may introduce breaking changes.
 
 [中文](./README.md)
 
@@ -45,7 +45,7 @@ A plain `npm install dsh-proactive-compaction` installs the package without touc
 `dist/` is committed to the repo, so installing from a git source needs no build step:
 
 ```bash
-dsh plugin --profile web add github:JiewiW/dsh-proactive-compaction#v0.9.2
+dsh plugin --profile web add github:JiewiW/dsh-proactive-compaction#v0.9.6
 ```
 
 Install prerequisites, custom composition lines, and verification steps are in [docs/INSTALL.md](docs/INSTALL.md).
